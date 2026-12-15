@@ -1,0 +1,21 @@
+{
+  "name": "sneakout",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "npm --workspace=client run dev",
+    "client": "npm --workspace=client run dev",
+    "server": "npm --workspace=server run start",
+    "dev:all": "concurrently -k -n CLIENT,SERVER -c green,blue \"npm run client\" \"npm run server\"",
+    "build": "npm --workspace=client run build",
+    "preview": "npm --workspace=client run preview"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
