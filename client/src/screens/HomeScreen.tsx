@@ -278,8 +278,8 @@ export const HomeScreen: React.FC = () => {
                   ].join(' ')}
                 />
               </button>
-              <h1 className="text-[22px] font-black text-[#4b4b4b] leading-tight">
-                Hey, Explorer!
+              <h1 className="text-[22px] font-black text-[#4b4b4b] leading-tight truncate">
+                Welcome back, {state.username || 'Explorer'}!
               </h1>
               <p className="text-sm font-bold text-[#777777] mt-0.5">
                 Ready to play a round?
