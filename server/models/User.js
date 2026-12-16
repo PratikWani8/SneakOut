@@ -3,10 +3,20 @@ import mongoose from 'mongoose';
 const userSchema = new mongoose.Schema({
   username: {
     type: String,
-    required: true,
+    default: '',
     trim: true,
-    minlength: 2,
     maxlength: 24,
+  },
+  usernameNormalized: {
+    type: String,
+    trim: true,
+    lowercase: true,
+    sparse: true,
+    unique: true,
+  },
+  profileCompleted: {
+    type: Boolean,
+    default: false,
   },
   email: {
     type: String,
@@ -52,6 +62,10 @@ const userSchema = new mongoose.Schema({
     default: [],
   },
   createdAt: {
+    type: Date,
+    default: Date.now,
+  },
+  updatedAt: {
     type: Date,
     default: Date.now,
   },
