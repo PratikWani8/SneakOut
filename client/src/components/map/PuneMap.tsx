@@ -3,13 +3,14 @@ import {
   Circle,
   MapContainer,
   Marker,
+  Polygon,
   TileLayer,
   useMap,
 } from 'react-leaflet';
 import L from 'leaflet';
 import { LocateFixed, AlertTriangle } from 'lucide-react';
 import { ActiveRole, Coordinates, MatchParticipant } from '../../types/game';
-import { distanceMeters } from '../../utils/geo';
+import { distanceMeters, moveCoordinate } from '../../utils/geo';
 
 interface PuneMapProps {
   center: Coordinates;
@@ -107,6 +108,25 @@ export const PuneMap: React.FC<PuneMapProps> = ({
   const human = participants.find((p) => p.id === humanId);
   const scanPulseActive = lastScanAt !== null && nowMs - lastScanAt < 2600;
 
+  // Inverted polygon (local arena bounds minus safe-zone circle) to shade the danger zone light red
+  const dangerZonePositions = useMemo(() => {
+    const pad = 2; // ~220km around center, avoids Leaflet 180-deg world-wrap clipping
+    const outer: [number, number][] = [
+      [center.lat - pad, center.lng - pad],
+      [center.lat + pad, center.lng - pad],
+      [center.lat + pad, center.lng + pad],
+      [center.lat - pad, center.lng + pad],
+    ];
+    const hole: [number, number][] = [];
+    const steps = 64;
+    const safeR = Math.max(1, zoneRadius);
+    for (let i = 0; i < steps; i++) {
+      const pt = moveCoordinate(center, safeR, (i * 360) / steps);
+      hole.push([pt.lat, pt.lng]);
+    }
+    return [outer, hole];
+  }, [center, zoneRadius]);
+
   // Enforce fair visibility rules:
   // - Always show human
   // - If human is Seeker: only show uncloaked hiders if scanned (detectedUntil > nowMs) OR within close 40m visual range
@@ -148,6 +168,17 @@ export const PuneMap: React.FC<PuneMapProps> = ({
         <MapController
           humanCoords={human ? { lat: human.lat, lng: human.lng } : center}
           recenterSignal={recenterSignal}
+        />
+
+        {/* Danger Zone Overlay (light red outside safe zone) */}
+        <Polygon
+          positions={dangerZonePositions}
+          pathOptions={{
+            stroke: false,
+            fillColor: '#ff4b4b',
+            fillOpacity: 0.22,
+          }}
+          interactive={false}
         />
 
         {/* Shrinking Safe Zone Circle */}
