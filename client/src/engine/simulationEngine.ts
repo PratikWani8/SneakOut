@@ -271,6 +271,7 @@ export function stepSimulation(
   const hasZoneShield = ownedUpgrades.includes('zone_shield');
   const humanSpeedMps = 7.8; // brisk arcade simulation pace (meters/sec)
   const botBaseSpeedMps = 5.4 * (config.botSpeedMultiplier || 1);
+  const arenaScale = Math.max(1, config.arenaSize / 300);
 
   let distanceWalked = prev.distanceWalked;
   const participants = prev.participants.map((p) => ({ ...p }));
@@ -299,71 +300,76 @@ export function stepSimulation(
       }
     } else if (p.isBot) {
       if (p.role === 'seeker') {
-        // Seeker waits during HIDER_SCATTER
-        if (phase === 'HIDER_SCATTER') continue;
-
-        // Bot seeker periodically scans
-        if (nowMs >= p.scanCooldownUntil) {
-          p.scanCooldownUntil = nowMs + 11000;
-          for (const h of participants) {
-            if (
-              h.role === 'hider' &&
-              h.alive &&
-              h.cloakedUntil < nowMs &&
-              distanceMeters(p, h) <= BASE_SCAN_RADIUS_M
-            ) {
-              h.detectedUntil = nowMs + 5000;
+        // Seeker waits during HIDER_SCATTER, but still evaluates zone health below
+        if (phase !== 'HIDER_SCATTER') {
+          // Bot seeker periodically scans
+          if (nowMs >= p.scanCooldownUntil) {
+            p.scanCooldownUntil = nowMs + 11000;
+            for (const h of participants) {
+              if (
+                h.role === 'hider' &&
+                h.alive &&
+                h.cloakedUntil < nowMs &&
+                distanceMeters(p, h) <= BASE_SCAN_RADIUS_M
+              ) {
+                h.detectedUntil = nowMs + 5000;
+              }
             }
           }
-        }
 
-        // Find nearest visible/detected hider
-        const visibleHiders = participants
-          .filter((h) => h.role === 'hider' && h.alive && h.cloakedUntil < nowMs)
-          .sort((a, b) => distanceMeters(p, a) - distanceMeters(p, b));
+          // Find nearest visible/detected hider
+          const visibleHiders = participants
+            .filter((h) => h.role === 'hider' && h.alive && h.cloakedUntil < nowMs)
+            .sort((a, b) => distanceMeters(p, a) - distanceMeters(p, b));
 
-        let moveBearing = p.wanderAngle;
-        if (visibleHiders.length > 0) {
-          const target = visibleHiders[0];
-          const dist = distanceMeters(p, target);
-          if (dist < 220 || target.detectedUntil > nowMs) {
-            moveBearing = bearingDegrees(p, target);
-          } else {
-            p.wanderAngle = (p.wanderAngle + (Math.random() - 0.5) * 45 + 360) % 360;
-            moveBearing = p.wanderAngle;
+          let moveBearing = p.wanderAngle;
+          if (visibleHiders.length > 0) {
+            const target = visibleHiders[0];
+            const dist = distanceMeters(p, target);
+            if (dist < 220 || target.detectedUntil > nowMs) {
+              moveBearing = bearingDegrees(p, target);
+            } else {
+              p.wanderAngle = (p.wanderAngle + (Math.random() - 0.5) * 45 + 360) % 360;
+              moveBearing = p.wanderAngle;
+            }
+
+            // Bot seeker tags hider if within 15m during active phases
+            if (dist <= TAG_MAX_DISTANCE_M && phase !== 'SEEKER_RELEASE') {
+              target.alive = false;
+              p.taggedCount += 1;
+              events.push({
+                text: `${p.name} tagged ${target.name}!`,
+                tone: target.isHuman ? 'red' : 'orange',
+                sound: 'tag',
+              });
+            }
           }
 
-          // Bot seeker tags hider if within 15m during active phases
-          if (dist <= TAG_MAX_DISTANCE_M && phase !== 'SEEKER_RELEASE') {
-            target.alive = false;
-            p.taggedCount += 1;
-            events.push({
-              text: `${p.name} tagged ${target.name}!`,
-              tone: target.isHuman ? 'red' : 'orange',
-              sound: 'tag',
-            });
+          // Keep bot seeker inside shrinking safe zone
+          const distFromCenter = distanceMeters(prev.zoneCenter, p);
+          const safeLimit = Math.min(zoneRadius, targetZoneRadius) * 0.8;
+          const outsideCurrentZone = distFromCenter > zoneRadius;
+          const returningToZone = outsideCurrentZone || distFromCenter > safeLimit;
+          if (returningToZone) {
+            moveBearing = bearingDegrees(p, prev.zoneCenter);
           }
-        }
 
-        // Keep bot seeker inside shrinking safe zone
-        const distFromCenter = distanceMeters(prev.zoneCenter, p);
-        const safeLimit = Math.min(zoneRadius, targetZoneRadius) * 0.85;
-        const outsideCurrentZone = distFromCenter > zoneRadius;
-        if (outsideCurrentZone || distFromCenter > safeLimit) {
-          moveBearing = bearingDegrees(p, prev.zoneCenter);
+          const stepSpeed = outsideCurrentZone
+            ? Math.max(botBaseSpeedMps * 1.5, 8.5 * arenaScale)
+            : returningToZone
+              ? Math.max(botBaseSpeedMps * 1.25, 6.5 * arenaScale)
+              : botBaseSpeedMps * 1.08;
+          const nextPt = moveCoordinate(p, stepSpeed * dtSec, moveBearing);
+          p.lat = nextPt.lat;
+          p.lng = nextPt.lng;
         }
-
-        const speedMultiplier = outsideCurrentZone ? 1.28 : 1.08;
-        const stepM = botBaseSpeedMps * speedMultiplier * dtSec;
-        const nextPt = moveCoordinate(p, stepM, moveBearing);
-        p.lat = nextPt.lat;
-        p.lng = nextPt.lng;
       } else {
         // Bot hider behavior
         const distFromCenter = distanceMeters(prev.zoneCenter, p);
         const distToSeeker = seeker ? distanceMeters(p, seeker) : 999;
-        const safeLimit = Math.min(zoneRadius, targetZoneRadius) * 0.82;
+        const safeLimit = Math.min(zoneRadius, targetZoneRadius) * 0.78;
         const outsideCurrentZone = distFromCenter > zoneRadius;
+        const returningToZone = outsideCurrentZone || distFromCenter > safeLimit;
 
         // Strategic cloak if seeker is getting close
         if (
@@ -376,7 +382,7 @@ export function stepSimulation(
         }
 
         let moveBearing = p.wanderAngle;
-        if (outsideCurrentZone || distFromCenter > safeLimit) {
+        if (returningToZone) {
           // Return toward safe zone center when zone shrinks or bot is outside
           moveBearing = bearingDegrees(p, prev.zoneCenter);
         } else if (seeker && distToSeeker < 95 && phase !== 'HIDER_SCATTER') {
@@ -388,10 +394,12 @@ export function stepSimulation(
         }
 
         const speed = outsideCurrentZone
-          ? botBaseSpeedMps * 1.28
-          : phase === 'HIDER_SCATTER'
-            ? botBaseSpeedMps * 1.25
-            : botBaseSpeedMps * 0.92;
+          ? Math.max(botBaseSpeedMps * 1.5, 8.5 * arenaScale)
+          : returningToZone
+            ? Math.max(botBaseSpeedMps * 1.25, 6.5 * arenaScale)
+            : phase === 'HIDER_SCATTER'
+              ? botBaseSpeedMps * 1.25
+              : botBaseSpeedMps * 0.92;
         const nextPt = moveCoordinate(p, speed * dtSec, moveBearing);
         p.lat = nextPt.lat;
         p.lng = nextPt.lng;
