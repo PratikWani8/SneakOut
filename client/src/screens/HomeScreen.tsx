@@ -563,7 +563,7 @@ export const HomeScreen: React.FC = () => {
             <div className="grid grid-cols-2 gap-2">
               {(
                 [
-                  { id: 'demo', label: 'Demo (Fast ~90s)' },
+                  { id: 'demo', label: 'Quick (Fast ~90s)' },
                   { id: 'standard', label: 'Standard (~3m)' },
                 ] as Array<{ id: MatchPace; label: string }>
               ).map((pace) => {
