@@ -7,7 +7,9 @@ export type SoundEffect =
   | 'warning'
   | 'victory'
   | 'defeat'
-  | 'gem';
+  | 'gem'
+  | 'levelup'
+  | 'achievement';
 
 class SoundManager {
   private ctx: AudioContext | null = null;
@@ -120,6 +122,20 @@ class SoundManager {
         this.tone(349, 0.16, 'triangle', 0.16, 0.08);
         this.tone(311, 0.28, 'triangle', 0.32, 0.08);
         this.vibrate([40, 40]);
+        break;
+      case 'levelup':
+        this.tone(523, 0.1, 'triangle', 0, 0.1);
+        this.tone(659, 0.1, 'triangle', 0.09, 0.1);
+        this.tone(784, 0.1, 'triangle', 0.18, 0.1);
+        this.tone(1046, 0.14, 'triangle', 0.27, 0.11);
+        this.tone(1318, 0.32, 'triangle', 0.39, 0.12);
+        this.vibrate([25, 30, 25, 30, 75]);
+        break;
+      case 'achievement':
+        this.tone(659, 0.09, 'sine', 0, 0.09);
+        this.tone(880, 0.1, 'sine', 0.09, 0.09);
+        this.tone(1174, 0.22, 'sine', 0.18, 0.1);
+        this.vibrate([20, 25, 45]);
         break;
     }
   }
