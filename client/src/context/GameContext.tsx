@@ -17,6 +17,7 @@ import {
 } from '../data/gameConfig';
 import { PUNE_PRESETS } from '../data/puneLocations';
 import {
+  AuthStatus,
   AuthUser,
   LeaderboardEntry,
   LeagueTier,
@@ -27,7 +28,8 @@ import {
   UpgradeId,
   UserSettings,
 } from '../types/game';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
+import { socketService } from '../services/socket';
 import { soundManager } from '../utils/sound';
 
 const STORAGE_KEY = 'sneakout_state_v1';
@@ -143,6 +145,9 @@ function loadState(): PersistedState {
 
 interface GameContextValue {
   state: PersistedState;
+  authStatus: AuthStatus;
+  justCompletedProfileSetup: boolean;
+  dismissProfileCelebration: () => void;
   levelInfo: ReturnType<typeof computeLevelFromXp>;
   league: LeagueTier;
   winRate: number;
@@ -158,9 +163,18 @@ interface GameContextValue {
   buyUpgrade: (upgradeId: UpgradeId) => { ok: boolean; message: string };
   recordMatchOutcome: (result: MatchResultSummary) => MatchResultSummary;
   updateSettings: (partial: Partial<UserSettings>) => void;
-  updateUsername: (name: string) => void;
-  loginUser: (email: string, password: string) => Promise<void>;
-  registerUser: (username: string, email: string, password: string) => Promise<void>;
+  updateUsername: (name: string) => Promise<{ ok: boolean; error?: string }>;
+  checkUsernameAvailability: (
+    username: string
+  ) => Promise<{
+    available: boolean;
+    reason?: string;
+    cleanUsername?: string;
+    suggestions?: string[];
+  }>;
+  completeProfileSetup: (username: string) => Promise<void>;
+  loginUser: (email: string, password: string) => Promise<{ profileCompleted: boolean }>;
+  registerUser: (email: string, password: string) => Promise<void>;
   logoutUser: () => void;
   leaderboard: LeaderboardEntry[];
   livePlayersCount: number;
@@ -172,6 +186,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const [state, setState] = useState<PersistedState>(() => loadState());
+  const [authStatus, setAuthStatus] = useState<AuthStatus>(() =>
+    loadState().auth?.token ? 'initializing' : 'unauthenticated'
+  );
+  const [justCompletedProfileSetup, setJustCompletedProfileSetup] =
+    useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [liveLeaderboard, setLiveLeaderboard] = useState<LeaderboardEntry[]>([]);
 
@@ -467,61 +486,232 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const updateUsername = useCallback(
-    (name: string) => {
-      const cleaned = name.trim().slice(0, 20);
-      if (!cleaned) return;
-      setState((prev) => ({ ...prev, username: cleaned }));
-      if (state.auth?.token) {
-        api.updateProfile(state.auth.token, { username: cleaned }).catch(() => {});
+    async (name: string): Promise<{ ok: boolean; error?: string }> => {
+      const cleaned = name.trim();
+      if (!cleaned) {
+        return { ok: false, error: 'Player name cannot be empty.' };
+      }
+      if (!state.auth?.token) {
+        setState((prev) => ({ ...prev, username: cleaned }));
+        return { ok: true };
+      }
+      try {
+        const res = await api.updateProfile(state.auth.token, {
+          username: cleaned,
+        });
+        const u = res.user;
+        const savedName = String(u.username || cleaned);
+        setState((prev) => ({
+          ...prev,
+          username: savedName,
+          auth: prev.auth
+            ? {
+                ...prev.auth,
+                username: savedName,
+                profileCompleted: Boolean(u.profileCompleted ?? true),
+              }
+            : null,
+        }));
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error ? err.message : 'Failed to update player name.',
+        };
       }
     },
     [state.auth]
   );
 
-  const loginUser = useCallback(async (email: string, password: string) => {
-    const res = await api.login({ email, password });
-    const u = res.user;
-    setState((prev) => ({
-      ...prev,
-      username: String(u.username || prev.username),
-      gems: typeof u.gems === 'number' ? u.gems : prev.gems,
-      xp: typeof u.xp === 'number' ? u.xp : prev.xp,
-      weeklyXp: typeof u.xp === 'number' ? Math.max(prev.weeklyXp, u.xp) : prev.weeklyXp,
-      streak: typeof u.streak === 'number' ? u.streak : prev.streak,
-      ownedUpgrades: Array.isArray(u.ownedUpgrades)
-        ? (u.ownedUpgrades as UpgradeId[])
-        : prev.ownedUpgrades,
-      auth: {
-        id: String(u._id || u.id || ''),
-        username: String(u.username || ''),
-        email: String(u.email || email),
-        token: res.token,
-      },
-    }));
-  }, []);
+  const checkUsernameAvailability = useCallback(
+    async (username: string) => {
+      return api.checkUsername(username, state.auth?.token);
+    },
+    [state.auth?.token]
+  );
 
-  const registerUser = useCallback(
-    async (username: string, email: string, password: string) => {
-      const res = await api.register({ username, email, password });
-      const u = res.user;
+  const applyAuthenticatedUser = useCallback(
+    (
+      u: Record<string, unknown>,
+      token: string,
+      stats?: Record<string, unknown> | null
+    ): boolean => {
+      const savedName = String(u.username || '').trim();
+      const profileCompleted = Boolean(u.profileCompleted && savedName);
+
       setState((prev) => ({
         ...prev,
-        username: String(u.username || username),
+        username: savedName || '',
+        onboardingCompleted: profileCompleted ? true : prev.onboardingCompleted,
+        gems: typeof u.gems === 'number' ? u.gems : prev.gems,
+        xp: typeof u.xp === 'number' ? u.xp : prev.xp,
+        weeklyXp:
+          typeof u.xp === 'number' ? Math.max(prev.weeklyXp, u.xp) : prev.weeklyXp,
+        streak: typeof u.streak === 'number' ? u.streak : prev.streak,
+        ownedUpgrades: Array.isArray(u.ownedUpgrades)
+          ? (u.ownedUpgrades as UpgradeId[])
+          : prev.ownedUpgrades,
+        unlockedAchievements: Array.isArray(u.achievements)
+          ? (u.achievements as string[])
+          : prev.unlockedAchievements,
+        stats: stats
+          ? {
+              matchesPlayed: Number(stats.matchesPlayed ?? prev.stats.matchesPlayed),
+              matchesWon: Number(stats.matchesWon ?? prev.stats.matchesWon),
+              distanceWalked: Number(
+                stats.distanceWalked ?? prev.stats.distanceWalked
+              ),
+              hidersTagged: Number(stats.hidersTagged ?? prev.stats.hidersTagged),
+              totalScans: Number(stats.totalScans ?? prev.stats.totalScans),
+              perfectHides: prev.stats.perfectHides,
+              zoneSurvivals: prev.stats.zoneSurvivals,
+            }
+          : prev.stats,
         auth: {
           id: String(u._id || u.id || ''),
-          username: String(u.username || username),
-          email: String(u.email || email),
-          token: res.token,
+          username: savedName,
+          email: String(u.email || prev.auth?.email || ''),
+          token,
+          profileCompleted,
         },
       }));
+
+      setAuthStatus(profileCompleted ? 'profile-complete' : 'profile-incomplete');
+      return profileCompleted;
     },
     []
   );
 
+  // Restore and validate session on startup
+  useEffect(() => {
+    const token = state.auth?.token;
+    if (!token) {
+      setAuthStatus('unauthenticated');
+      return;
+    }
+
+    let cancelled = false;
+    api
+      .me(token)
+      .then((res) => {
+        if (cancelled) return;
+        applyAuthenticatedUser(res.user, token, res.stats);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+          setState((prev) => ({
+            ...DEFAULT_STATE,
+            settings: prev.settings,
+            auth: null,
+          }));
+          setAuthStatus('unauthenticated');
+          showToast('Session expired. Please log in again.', 'orange');
+        } else if (state.auth?.profileCompleted && state.username) {
+          // Network unreachable: keep cached complete profile usable
+          setAuthStatus('profile-complete');
+        } else {
+          setAuthStatus('unauthenticated');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // Run once on startup
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const loginUser = useCallback(
+    async (
+      email: string,
+      password: string
+    ): Promise<{ profileCompleted: boolean }> => {
+      const res = await api.login({ email, password });
+      setJustCompletedProfileSetup(false);
+      const profileCompleted = applyAuthenticatedUser(
+        res.user,
+        res.token,
+        res.stats || null
+      );
+      return { profileCompleted };
+    },
+    [applyAuthenticatedUser]
+  );
+
+  const registerUser = useCallback(
+    async (email: string, password: string) => {
+      const res = await api.register({ email, password });
+      const u = res.user;
+      setJustCompletedProfileSetup(false);
+      setState((prev) => ({
+        ...DEFAULT_STATE,
+        settings: prev.settings,
+        username: '',
+        gems: typeof u.gems === 'number' ? u.gems : 100,
+        xp: typeof u.xp === 'number' ? u.xp : 0,
+        weeklyXp: 0,
+        streak: typeof u.streak === 'number' ? u.streak : 1,
+        auth: {
+          id: String(u._id || u.id || ''),
+          username: '',
+          email: String(u.email || email),
+          token: res.token,
+          profileCompleted: false,
+        },
+      }));
+      setAuthStatus('profile-incomplete');
+    },
+    []
+  );
+
+  const completeProfileSetup = useCallback(
+    async (username: string) => {
+      if (!state.auth?.token) {
+        throw new Error('Authentication session missing. Please log in again.');
+      }
+      const res = await api.updateProfile(state.auth.token, {
+        username: username.trim(),
+      });
+      const u = res.user;
+      const savedName = String(u.username || username.trim());
+      setState((prev) => ({
+        ...prev,
+        username: savedName,
+        onboardingCompleted: true,
+        auth: prev.auth
+          ? {
+              ...prev.auth,
+              username: savedName,
+              profileCompleted: true,
+            }
+          : null,
+      }));
+      setJustCompletedProfileSetup(true);
+      setAuthStatus('profile-complete');
+    },
+    [state.auth?.token]
+  );
+
+  const dismissProfileCelebration = useCallback(() => {
+    setJustCompletedProfileSetup(false);
+  }, []);
+
   const logoutUser = useCallback(() => {
-    setState((prev) => ({ ...prev, auth: null }));
-    showToast('Signed out. Local Pune progress saved!', 'blue');
-  }, [showToast]);
+    const token = state.auth?.token;
+    api.logout(token).catch(() => {});
+    socketService.disconnect();
+    setActiveMatchResult(null);
+    setJustCompletedProfileSetup(false);
+    setState((prev) => ({
+      ...DEFAULT_STATE,
+      settings: prev.settings,
+      auth: null,
+    }));
+    setAuthStatus('unauthenticated');
+    showToast('Signed out safely. See you next round!', 'blue');
+  }, [state.auth?.token, showToast]);
 
   const levelInfo = useMemo(() => computeLevelFromXp(state.xp), [state.xp]);
   const league = useMemo(
@@ -564,6 +754,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({
     <GameContext.Provider
       value={{
         state,
+        authStatus,
+        justCompletedProfileSetup,
+        dismissProfileCelebration,
         levelInfo,
         league,
         winRate,
@@ -580,6 +773,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({
         recordMatchOutcome,
         updateSettings,
         updateUsername,
+        checkUsernameAvailability,
+        completeProfileSetup,
         loginUser,
         registerUser,
         logoutUser,
