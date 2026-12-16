@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+:root {
+  --color-green: #58cc02;
+  --color-green-dark: #58a700;
+  --color-blue: #1cb0f6;
+  --color-blue-dark: #1899d6;
+  --color-red: #ff4b4b;
+  --color-red-dark: #ea2b2b;
+  --color-orange: #ff9600;
+  --color-yellow: #ffc800;
+  --color-purple: #ce82ff;
+  --color-text: #4b4b4b;
+  --color-muted: #afafaf;
+  --color-border: #e5e5e5;
+  --color-bg: #ffffff;
+  --color-backdrop: #e6f0f7;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  font-family: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-weight: 700;
+  color: #4b4b4b;
+  background-color: #e6f0f7;
+  overflow-x: clip;
+  -webkit-overflow-scrolling: touch;
+}
+
+#root {
+  min-height: 100dvh;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  background: radial-gradient(circle at 20% 20%, #eef6fc 0%, #ddeaf4 100%);
+}
+
+/* Phone-width application shell */
+.phone-shell {
+  width: 100%;
+  max-width: 440px;
+  min-height: 100dvh;
+  background-color: #ffffff;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow-x: clip;
+  box-shadow: 0 0 40px rgba(32, 64, 96, 0.12);
+}
+
+@media (min-width: 441px) {
+  .phone-shell {
+    border-left: 1px solid #d5e3ee;
+    border-right: 1px solid #d5e3ee;
+  }
+}
+
+.safe-bottom {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+
+.safe-top {
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+
+/* Leaflet map customizations inside phone shell */
+.leaflet-container {
+  font-family: "Nunito", sans-serif !important;
+  background: #e9f3ea;
+}
+
+.peeko-map-marker {
+  background: transparent;
+  border: none;
+}
+
+/* Custom scrollbar hidden for clean mobile feel */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
