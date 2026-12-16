@@ -187,12 +187,12 @@ export const SEEDED_LEADERBOARD: LeaderboardEntry[] = [
 ];
 
 export const BOT_NAMES = [
-  'Breeze_Bot',
-  'Chai_Bot',
-  'Peeko_Bot',
-  'Kite_Bot',
-  'Deccan_Bot',
-  'Mula_Bot',
+  'SneakyPeaky',
+  'NinjaPotato',
+  'SilentRaven',
+  'BlazeX',
+  'GhostByte',
+  'ShadowX',
 ];
 
 export const BOT_COLORS = ['#1cb0f6', '#ff9600', '#ce82ff', '#ffc800', '#ff4b4b'];
