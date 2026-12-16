@@ -36,22 +36,48 @@ async function request<T>(
 export const api = {
   health: () => request<{ ok: boolean; dbMode: string }>('/health'),
 
-  register: (payload: { username: string; email: string; password: string }) =>
+  register: (payload: { email: string; password: string }) =>
     request<{ token: string; user: Record<string, unknown> }>('/auth/register', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   login: (payload: { email: string; password: string }) =>
-    request<{ token: string; user: Record<string, unknown> }>('/auth/login', {
+    request<{
+      token: string;
+      user: Record<string, unknown>;
+      stats?: Record<string, unknown> | null;
+    }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  logout: (token?: string | null) =>
+    request<{ ok: boolean }>(
+      '/auth/logout',
+      { method: 'POST' },
+      token
+    ),
 
   me: (token: string) =>
     request<{ user: Record<string, unknown>; stats: Record<string, unknown> }>(
       '/auth/me',
       {},
+      token
+    ),
+
+  checkUsername: (username: string, token?: string | null) =>
+    request<{
+      available: boolean;
+      reason?: string;
+      cleanUsername?: string;
+      suggestions?: string[];
+    }>(
+      '/player/check-username',
+      {
+        method: 'POST',
+        body: JSON.stringify({ username }),
+      },
       token
     ),
 

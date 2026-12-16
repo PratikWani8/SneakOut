@@ -56,6 +56,7 @@ export const ProfileScreen: React.FC = () => {
     winRate,
     updateSettings,
     updateUsername,
+    checkUsernameAvailability,
     loginUser,
     registerUser,
     logoutUser,
@@ -65,6 +66,9 @@ export const ProfileScreen: React.FC = () => {
 
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState(state.username);
+  const [nameSuggestions, setNameSuggestions] = useState<string[]>([]);
+  const [nameCheckMessage, setNameCheckMessage] = useState<string | null>(null);
+  const [nameAvailable, setNameAvailable] = useState(true);
   const [gpsStatus, setGpsStatus] = useState<string>('Checking...');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
@@ -96,10 +100,52 @@ export const ProfileScreen: React.FC = () => {
     }
   }, []);
 
-  const handleSaveName = () => {
-    updateUsername(nameInput);
+  useEffect(() => {
+    if (!editingName) return;
+    const trimmed = nameInput.trim();
+    if (!trimmed || trimmed.toLowerCase() === state.username.toLowerCase()) {
+      setNameCheckMessage(null);
+      setNameSuggestions([]);
+      setNameAvailable(true);
+      return;
+    }
+
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      checkUsernameAvailability(trimmed)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.available) {
+            setNameAvailable(true);
+            setNameCheckMessage(`${trimmed} is available!`);
+            setNameSuggestions([]);
+          } else {
+            setNameAvailable(false);
+            setNameCheckMessage(res.reason || 'Username already taken.');
+            setNameSuggestions(res.suggestions || []);
+          }
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setNameCheckMessage(null);
+          setNameSuggestions([]);
+        });
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [editingName, nameInput, state.username, checkUsernameAvailability]);
+
+  const handleSaveName = async () => {
+    const res = await updateUsername(nameInput);
+    if (!res.ok) {
+      showToast(res.error || 'Could not update player name.', 'red');
+      return;
+    }
     setEditingName(false);
-    showToast('Username updated!', 'green');
+    showToast('Player name updated!', 'green');
   };
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
@@ -110,7 +156,7 @@ export const ProfileScreen: React.FC = () => {
         await loginUser(email, password);
         showToast('Signed in! Progress synced.', 'green');
       } else {
-        await registerUser(regUsername, email, password);
+        await registerUser(email, password);
         showToast('Account created & synced!', 'green');
       }
       setAuthModalOpen(false);
@@ -154,21 +200,48 @@ export const ProfileScreen: React.FC = () => {
 
             <div className="flex-1 min-w-0">
               {editingName ? (
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={nameInput}
-                    onChange={(e) => setNameInput(e.target.value)}
-                    maxLength={20}
-                    className="min-w-0 flex-1 bg-white border-2 border-[#1cb0f6] rounded-xl px-2.5 py-1 text-sm font-black text-[#4b4b4b]"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSaveName}
-                    className="w-8 h-8 rounded-xl bg-[#58cc02] text-white flex items-center justify-center cursor-pointer"
-                  >
-                    <Check size={16} strokeWidth={3} />
-                  </button>
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={nameInput}
+                      onChange={(e) => setNameInput(e.target.value)}
+                      maxLength={16}
+                      className="min-w-0 flex-1 bg-white border-2 border-[#1cb0f6] rounded-xl px-2.5 py-1 text-sm font-black text-[#4b4b4b]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveName}
+                      disabled={!nameAvailable}
+                      className="w-8 h-8 rounded-xl bg-[#58cc02] disabled:opacity-50 text-white flex items-center justify-center cursor-pointer"
+                    >
+                      <Check size={16} strokeWidth={3} />
+                    </button>
+                  </div>
+                  {nameCheckMessage && (
+                    <div
+                      className={[
+                        'text-[11px] font-extrabold',
+                        nameAvailable ? 'text-[#58a700]' : 'text-[#ff4b4b]',
+                      ].join(' ')}
+                    >
+                      {nameCheckMessage}
+                    </div>
+                  )}
+                  {!nameAvailable && nameSuggestions.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {nameSuggestions.slice(0, 3).map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => setNameInput(s)}
+                          className="bg-[#e9fad8] border border-[#c7ee9e] text-[#58a700] text-[11px] font-black px-2 py-0.5 rounded-full cursor-pointer"
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="flex items-center gap-2">

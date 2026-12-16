@@ -182,9 +182,16 @@ export interface LeaderboardEntry {
   isCurrentUser?: boolean;
 }
 
+export type AuthStatus =
+  | 'initializing'
+  | 'unauthenticated'
+  | 'profile-incomplete'
+  | 'profile-complete';
+
 export interface AuthUser {
   id: string;
   username: string;
   email: string;
   token: string;
+  profileCompleted?: boolean;
 }

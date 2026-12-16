@@ -62,13 +62,68 @@ const io = new Server(server, {
 attachMatchSockets(io);
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PLAYER_NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 const ROOM_CODE_RE = /^[A-Z0-9]{4,8}$/;
+const BLOCKED_NAME_TERMS = [
+  'admin',
+  'moderator',
+  'system',
+  'fuck',
+  'shit',
+  'bitch',
+  'asshole',
+  'bastard',
+  'dick',
+  'porn',
+  'nazi',
+];
+
+function validatePlayerName(rawName) {
+  if (typeof rawName !== 'string') {
+    return { ok: false, error: 'Player name must be text.' };
+  }
+  const clean = rawName.trim();
+  if (clean.length < 3) {
+    return { ok: false, error: 'Player name must be at least 3 characters.' };
+  }
+  if (clean.length > 16) {
+    return { ok: false, error: 'Player name must be at most 16 characters.' };
+  }
+  if (!PLAYER_NAME_RE.test(clean)) {
+    return {
+      ok: false,
+      error: 'Only letters, numbers, and underscores are allowed.',
+    };
+  }
+  const normalized = clean.toLowerCase();
+  if (BLOCKED_NAME_TERMS.some((term) => normalized.includes(term))) {
+    return {
+      ok: false,
+      error: 'That name is not allowed. Please choose another.',
+    };
+  }
+  return { ok: true, clean, normalized };
+}
+
+async function isUsernameTaken(normalized, excludeUserId = null) {
+  if (isMongoConnected) {
+    const query = { usernameNormalized: normalized };
+    if (excludeUserId) {
+      query._id = { $ne: excludeUserId };
+    }
+    const existing = await UserModel.findOne(query).select('_id');
+    return Boolean(existing);
+  }
+  const ownerId = memoryStore.usersByUsername.get(normalized);
+  return Boolean(ownerId && ownerId !== excludeUserId);
+}
 
 function sanitizeUser(u) {
   return {
     id: String(u._id || u.id),
-    username: u.username,
+    username: u.username || '',
     email: u.email,
+    profileCompleted: Boolean(u.profileCompleted && u.username),
     gems: u.gems,
     xp: u.xp,
     level: u.level,
@@ -76,6 +131,7 @@ function sanitizeUser(u) {
     ownedUpgrades: u.ownedUpgrades || [],
     achievements: u.achievements || [],
     createdAt: u.createdAt,
+    updatedAt: u.updatedAt || u.createdAt,
   };
 }
 
@@ -99,26 +155,18 @@ app.get('/api/health', (_req, res) => {
 // ================= AUTHENTICATION =================
 app.post('/api/auth/register', authLimiter, async (req, res) => {
   try {
-    const { username, email, password } = req.body || {};
-    if (
-      typeof username !== 'string' ||
-      typeof email !== 'string' ||
-      typeof password !== 'string'
-    ) {
-      return res.status(400).json({ error: 'Invalid registration payload.' });
+    const { email, password } = req.body || {};
+    if (typeof email !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Email and password are required.' });
     }
-    const cleanUsername = username.trim();
     const cleanEmail = email.trim().toLowerCase();
 
-    if (
-      cleanUsername.length < 2 ||
-      cleanUsername.length > 24 ||
-      !EMAIL_RE.test(cleanEmail) ||
-      password.length < 6 ||
-      password.length > 128
-    ) {
+    if (!EMAIL_RE.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    if (password.length < 6 || password.length > 128) {
       return res.status(400).json({
-        error: 'Username (2-24 chars), valid email, and 6+ char password required.',
+        error: 'Password must be between 6 and 128 characters.',
       });
     }
 
@@ -127,10 +175,13 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
     if (isMongoConnected) {
       const existing = await UserModel.findOne({ email: cleanEmail });
       if (existing) {
-        return res.status(409).json({ error: 'Email already registered.' });
+        return res
+          .status(409)
+          .json({ error: 'An account with this email already exists.' });
       }
       const user = await UserModel.create({
-        username: cleanUsername,
+        username: '',
+        profileCompleted: false,
         email: cleanEmail,
         password: hashedPassword,
         gems: 100,
@@ -141,12 +192,17 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
     }
 
     if (memoryStore.usersByEmail.has(cleanEmail)) {
-      return res.status(409).json({ error: 'Email already registered.' });
+      return res
+        .status(409)
+        .json({ error: 'An account with this email already exists.' });
     }
     const id = `u_${Date.now()}`;
+    const now = new Date();
     const user = {
       id,
-      username: cleanUsername,
+      username: '',
+      usernameNormalized: null,
+      profileCompleted: false,
       email: cleanEmail,
       password: hashedPassword,
       gems: 100,
@@ -156,7 +212,8 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       ownedUpgrades: [],
       achievements: [],
       claimedMatchIds: [],
-      createdAt: new Date(),
+      createdAt: now,
+      updatedAt: now,
     };
     memoryStore.users.set(id, user);
     memoryStore.usersByEmail.set(cleanEmail, id);
@@ -184,7 +241,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
     }
     const cleanEmail = email.trim().toLowerCase();
     if (!EMAIL_RE.test(cleanEmail)) {
-      return res.status(400).json({ error: 'Invalid email format.' });
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
 
     if (isMongoConnected) {
@@ -192,8 +249,9 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
       if (!user || !(await bcrypt.compare(password, user.password))) {
         return res.status(401).json({ error: 'Invalid email or password.' });
       }
+      const stats = await PlayerStatsModel.findOne({ userId: user._id });
       const token = signToken({ userId: String(user._id), email: cleanEmail });
-      return res.json({ token, user: sanitizeUser(user) });
+      return res.json({ token, user: sanitizeUser(user), stats });
     }
 
     const uid = memoryStore.usersByEmail.get(cleanEmail);
@@ -202,10 +260,18 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
     const token = signToken({ userId: user.id, email: cleanEmail });
-    return res.json({ token, user: sanitizeUser(user) });
+    return res.json({
+      token,
+      user: sanitizeUser(user),
+      stats: memoryStore.statsByUser.get(user.id) || null,
+    });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
+});
+
+app.post('/api/auth/logout', (_req, res) => {
+  return res.json({ ok: true });
 });
 
 app.get('/api/auth/me', requireAuth, async (req, res) => {
@@ -224,7 +290,70 @@ app.get('/api/auth/me', requireAuth, async (req, res) => {
   });
 });
 
+async function generateUsernameSuggestions(baseClean, excludeUserId = null) {
+  const stem = baseClean.slice(0, 11);
+  const suffixes = ['_01', '_07', '_99', '_x', '_pro', '_go', '12', '24', '77', '88'];
+  const suggestions = [];
+
+  for (const suffix of suffixes) {
+    if (suggestions.length >= 3) break;
+    const candidate = `${stem}${suffix}`.slice(0, 16);
+    const v = validatePlayerName(candidate);
+    if (!v.ok) continue;
+    if (!(await isUsernameTaken(v.normalized, excludeUserId))) {
+      suggestions.push(v.clean);
+    }
+  }
+
+  let attempts = 0;
+  while (suggestions.length < 3 && attempts < 10) {
+    attempts += 1;
+    const rand = Math.floor(100 + Math.random() * 900);
+    const candidate = `${baseClean.slice(0, 12)}_${rand}`.slice(0, 16);
+    const v = validatePlayerName(candidate);
+    if (
+      v.ok &&
+      !suggestions.includes(v.clean) &&
+      !(await isUsernameTaken(v.normalized, excludeUserId))
+    ) {
+      suggestions.push(v.clean);
+    }
+  }
+
+  return suggestions;
+}
+
 // ================= PLAYER =================
+app.post('/api/player/check-username', optionalAuth, async (req, res) => {
+  try {
+    const { username } = req.body || {};
+    const validation = validatePlayerName(username);
+    if (!validation.ok) {
+      return res.json({ available: false, reason: validation.error, suggestions: [] });
+    }
+    const excludeId = req.auth?.userId || null;
+    const taken = await isUsernameTaken(validation.normalized, excludeId);
+    if (taken) {
+      const suggestions = await generateUsernameSuggestions(
+        validation.clean,
+        excludeId
+      );
+      return res.json({
+        available: false,
+        reason: 'Username already taken.',
+        suggestions,
+      });
+    }
+    return res.json({
+      available: true,
+      cleanUsername: validation.clean,
+      suggestions: [],
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 app.get('/api/player/profile', requireAuth, async (req, res) => {
   const { userId } = req.auth;
   if (isMongoConnected) {
@@ -238,22 +367,50 @@ app.get('/api/player/profile', requireAuth, async (req, res) => {
 });
 
 app.patch('/api/player/profile', requireAuth, async (req, res) => {
-  const { userId } = req.auth;
-  const { username } = req.body || {};
-  if (username !== undefined && (typeof username !== 'string' || username.trim().length < 2)) {
-    return res.status(400).json({ error: 'Username must be at least 2 characters.' });
-  }
-  if (isMongoConnected) {
-    const user = await UserModel.findById(userId);
+  try {
+    const { userId } = req.auth;
+    const { username } = req.body || {};
+    if (username === undefined) {
+      return res.status(400).json({ error: 'No valid profile fields provided.' });
+    }
+
+    const validation = validatePlayerName(username);
+    if (!validation.ok) {
+      return res.status(400).json({ error: validation.error });
+    }
+
+    const taken = await isUsernameTaken(validation.normalized, userId);
+    if (taken) {
+      return res.status(409).json({
+        error: 'This player name is already taken. Please choose another.',
+      });
+    }
+
+    if (isMongoConnected) {
+      const user = await UserModel.findById(userId);
+      if (!user) return res.status(404).json({ error: 'User not found.' });
+      user.username = validation.clean;
+      user.usernameNormalized = validation.normalized;
+      user.profileCompleted = true;
+      user.updatedAt = new Date();
+      await user.save();
+      return res.json({ user: sanitizeUser(user) });
+    }
+
+    const user = memoryStore.users.get(userId);
     if (!user) return res.status(404).json({ error: 'User not found.' });
-    if (username) user.username = username.trim().slice(0, 24);
-    await user.save();
+    if (user.usernameNormalized && user.usernameNormalized !== validation.normalized) {
+      memoryStore.usersByUsername.delete(user.usernameNormalized);
+    }
+    user.username = validation.clean;
+    user.usernameNormalized = validation.normalized;
+    user.profileCompleted = true;
+    user.updatedAt = new Date();
+    memoryStore.usersByUsername.set(validation.normalized, userId);
     return res.json({ user: sanitizeUser(user) });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
   }
-  const user = memoryStore.users.get(userId);
-  if (!user) return res.status(404).json({ error: 'User not found.' });
-  if (username) user.username = username.trim().slice(0, 24);
-  return res.json({ user: sanitizeUser(user) });
 });
 
 app.get('/api/player/stats', requireAuth, async (req, res) => {
