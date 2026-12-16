@@ -110,9 +110,19 @@ export interface MatchResultSummary {
   perfectHide: boolean;
   survivedZone: boolean;
   scansUsed: number;
+  cloaksUsed?: number;
   timestamp: string;
   locationName: string;
   claimed: boolean;
+  previousXp?: number;
+  newXp?: number;
+  previousLevel?: number;
+  newLevel?: number;
+  previousGems?: number;
+  newGems?: number;
+  dailyBonusGems?: number;
+  achievementBonusGems?: number;
+  newlyUnlockedAchievementIds?: string[];
 }
 
 export interface ToastMessage {

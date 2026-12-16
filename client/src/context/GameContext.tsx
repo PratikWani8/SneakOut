@@ -317,70 +317,88 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const recordMatchOutcome = useCallback(
     (rawResult: MatchResultSummary): MatchResultSummary => {
-      // Single-claim guard
+      // Single-claim idempotent guard
       if (state.processedMatchIds.includes(rawResult.matchId)) {
+        if (state.lastMatch && state.lastMatch.matchId === rawResult.matchId) {
+          return state.lastMatch;
+        }
         return { ...rawResult, claimed: true };
       }
 
       const today = getLocalDateString();
       const yesterday = getYesterdayDateString();
       const gemsAwarded = rawResult.won ? WIN_GEMS : LOSS_GEMS;
+
+      // Compute progression snapshot deterministically from current state
+      const previousXp = state.xp;
+      const previousLevel = computeLevelFromXp(previousXp).level;
+      const previousGems = state.gems;
+
+      let nextStreak = state.streak;
+      if (state.lastStreakDate === yesterday) {
+        nextStreak = state.streak + 1;
+      } else if (state.lastStreakDate !== today) {
+        nextStreak = 1;
+      }
+
+      const nextStats: PlayerStats = {
+        matchesPlayed: state.stats.matchesPlayed + 1,
+        matchesWon: state.stats.matchesWon + (rawResult.won ? 1 : 0),
+        distanceWalked:
+          state.stats.distanceWalked + Math.round(rawResult.distanceWalked),
+        hidersTagged: state.stats.hidersTagged + rawResult.hidersTagged,
+        totalScans: state.stats.totalScans + rawResult.scansUsed,
+        perfectHides:
+          state.stats.perfectHides + (rawResult.perfectHide ? 1 : 0),
+        zoneSurvivals:
+          state.stats.zoneSurvivals + (rawResult.survivedZone ? 1 : 0),
+      };
+
+      const dailyBonusGems =
+        state.dailyChallengeDate !== today || !state.dailyChallengeCompleted
+          ? 5
+          : 0;
+
+      let achievementBonusGems = 0;
+      const newlyUnlockedIds: string[] = [];
+      const allUnlocked = [...state.unlockedAchievements];
+      for (const ach of ACHIEVEMENTS) {
+        if (allUnlocked.includes(ach.id)) continue;
+        const val =
+          ach.metric === 'streak' ? nextStreak : nextStats[ach.metric];
+        if (val >= ach.target) {
+          allUnlocked.push(ach.id);
+          newlyUnlockedIds.push(ach.id);
+          achievementBonusGems += ach.rewardGems;
+        }
+      }
+
+      const totalGemsAdded =
+        gemsAwarded + dailyBonusGems + achievementBonusGems;
+      const newGems = previousGems + totalGemsAdded;
+      const newXp = previousXp + rawResult.xpEarned;
+      const newLevel = computeLevelFromXp(newXp).level;
+
       const finalResult: MatchResultSummary = {
         ...rawResult,
         gemsEarned: gemsAwarded,
         claimed: true,
+        cloaksUsed: rawResult.cloaksUsed ?? 0,
+        previousXp,
+        newXp,
+        previousLevel,
+        newLevel,
+        previousGems,
+        newGems,
+        dailyBonusGems,
+        achievementBonusGems,
+        newlyUnlockedAchievementIds: newlyUnlockedIds,
       };
 
       setState((prev) => {
         if (prev.processedMatchIds.includes(rawResult.matchId)) return prev;
 
-        // Calendar-date streak check
-        let nextStreak = prev.streak;
-        if (prev.lastStreakDate === yesterday) {
-          nextStreak = prev.streak + 1;
-        } else if (prev.lastStreakDate !== today) {
-          nextStreak = 1;
-        }
-
-        const nextStats: PlayerStats = {
-          matchesPlayed: prev.stats.matchesPlayed + 1,
-          matchesWon: prev.stats.matchesWon + (rawResult.won ? 1 : 0),
-          distanceWalked:
-            prev.stats.distanceWalked + Math.round(rawResult.distanceWalked),
-          hidersTagged: prev.stats.hidersTagged + rawResult.hidersTagged,
-          totalScans: prev.stats.totalScans + rawResult.scansUsed,
-          perfectHides:
-            prev.stats.perfectHides + (rawResult.perfectHide ? 1 : 0),
-          zoneSurvivals:
-            prev.stats.zoneSurvivals + (rawResult.survivedZone ? 1 : 0),
-        };
-
-        // Check daily challenge completion (play 1 round today)
-        const dailyBonusGems =
-          prev.dailyChallengeDate !== today || !prev.dailyChallengeCompleted
-            ? 5
-            : 0;
-
-        let achievementBonusGems = 0;
-        const newlyUnlocked: string[] = [...prev.unlockedAchievements];
-        for (const ach of ACHIEVEMENTS) {
-          if (newlyUnlocked.includes(ach.id)) continue;
-          const val =
-            ach.metric === 'streak'
-              ? nextStreak
-              : nextStats[ach.metric];
-          if (val >= ach.target) {
-            newlyUnlocked.push(ach.id);
-            achievementBonusGems += ach.rewardGems;
-          }
-        }
-
-        const totalGemsAdded =
-          gemsAwarded + dailyBonusGems + achievementBonusGems;
-        const nextGems = prev.gems + totalGemsAdded;
-        const nextXp = prev.xp + rawResult.xpEarned;
         const nextWeeklyXp = prev.weeklyXp + rawResult.xpEarned;
-        const nextLevel = computeLevelFromXp(nextXp).level;
 
         if (prev.auth?.token) {
           api
@@ -390,7 +408,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({
                 won: rawResult.won,
                 gemsAdded: totalGemsAdded,
                 xpEarned: rawResult.xpEarned,
-                nextLevel,
+                nextLevel: newLevel,
                 nextStreak,
                 statsDelta: {
                   matchesPlayed: 1,
@@ -399,7 +417,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({
                   hidersTagged: rawResult.hidersTagged,
                   totalScans: rawResult.scansUsed,
                 },
-                unlockedAchievements: newlyUnlocked,
+                unlockedAchievements: allUnlocked,
               },
               prev.auth.token
             )
@@ -408,15 +426,18 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({
 
         return {
           ...prev,
-          gems: nextGems,
-          xp: nextXp,
+          gems: newGems,
+          xp: newXp,
           weeklyXp: nextWeeklyXp,
           streak: nextStreak,
           lastStreakDate: today,
           stats: nextStats,
-          unlockedAchievements: newlyUnlocked,
+          unlockedAchievements: allUnlocked,
           lastMatch: finalResult,
-          processedMatchIds: [...prev.processedMatchIds.slice(-30), rawResult.matchId],
+          processedMatchIds: [
+            ...prev.processedMatchIds.slice(-30),
+            rawResult.matchId,
+          ],
           dailyChallengeDate: today,
           dailyChallengeCompleted: true,
         };
@@ -424,7 +445,18 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({
 
       return finalResult;
     },
-    [state.processedMatchIds]
+    [
+      state.processedMatchIds,
+      state.lastMatch,
+      state.xp,
+      state.gems,
+      state.streak,
+      state.lastStreakDate,
+      state.stats,
+      state.dailyChallengeDate,
+      state.dailyChallengeCompleted,
+      state.unlockedAchievements,
+    ]
   );
 
   const updateSettings = useCallback((partial: Partial<UserSettings>) => {

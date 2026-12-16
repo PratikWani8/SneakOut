@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ShieldAlert, ChevronRight, Users, MapPin, LocateFixed } from 'lucide-react';
 import { Peeko } from '../components/Peeko';
@@ -32,6 +32,7 @@ import { formatDistance } from '../utils/geo';
 
 export const HomeScreen: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const {
     state,
     levelInfo,
@@ -47,6 +48,15 @@ export const HomeScreen: React.FC = () => {
   const [locating, setLocating] = useState(false);
   const [liveLocationLabel, setLiveLocationLabel] = useState<string | null>(null);
   const [locationPromptOpen, setLocationPromptOpen] = useState(false);
+
+  // Open match configuration sheet when arriving via "Play Again"
+  useEffect(() => {
+    const navState = location.state as { openMatchConfig?: boolean } | null;
+    if (navState?.openMatchConfig) {
+      setConfigOpen(true);
+      navigate(location.pathname, { replace: true, state: {} });
+    }
+  }, [location.state, location.pathname, navigate]);
 
   const fetchRealLocation = useCallback(
     (silent = false) => {

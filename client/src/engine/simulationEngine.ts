@@ -41,6 +41,7 @@ export interface SimulationSnapshot {
   humanRole: ActiveRole;
   distanceWalked: number;
   scansUsed: number;
+  cloaksUsed: number;
   lastScanAt: number | null;
   lastScanRadius: number;
   winner: 'hiders' | 'seeker' | null;
@@ -190,6 +191,7 @@ export function createInitialMatchSnapshot(
     humanRole: resolvedRole,
     distanceWalked: 0,
     scansUsed: 0,
+    cloaksUsed: 0,
     lastScanAt: null,
     lastScanRadius: BASE_SCAN_RADIUS_M,
     winner: null,
@@ -522,7 +524,7 @@ export function triggerHumanCloak(
   );
 
   return {
-    snapshot: { ...snap, participants: updated },
+    snapshot: { ...snap, participants: updated, cloaksUsed: snap.cloaksUsed + 1 },
     message: `Cloaked for ${durationSec}s. The seeker cannot lock on.`,
     ok: true,
   };
@@ -760,6 +762,7 @@ export function buildMatchResult(
     perfectHide,
     survivedZone,
     scansUsed: snap.scansUsed,
+    cloaksUsed: snap.cloaksUsed,
     timestamp: new Date().toISOString(),
     locationName:
       config.mode === 'gps' ? 'Current GPS Area' : config.preset.name,
