@@ -12,11 +12,21 @@ import { MatchSummaryCard } from '../components/results/MatchSummaryCard';
 import { AchievementUnlockCard } from '../components/results/AchievementUnlockCard';
 import { PostMatchProgressionCard } from '../components/results/PostMatchProgressionCard';
 import { computeLevelFromXp, useGame } from '../context/GameContext';
+import { socketService } from '../services/socket';
 
 export const ResultsScreen: React.FC = () => {
   const navigate = useNavigate();
   const reducedMotion = useReducedMotion();
-  const { activeMatchResult, state, levelInfo, league } = useGame();
+  const {
+    activeMatchResult,
+    setActiveMatchResult,
+    activeMatchConfig,
+    setActiveMatchConfig,
+    recordMatchOutcome,
+    state,
+    levelInfo,
+    league,
+  } = useGame();
 
   const result = activeMatchResult || state.lastMatch;
   const [levelUpOpen, setLevelUpOpen] = useState(false);
@@ -57,6 +67,49 @@ export const ResultsScreen: React.FC = () => {
     }
   }, [progression]);
 
+  const handleLeaveResults = useCallback(
+    (openMatchConfig: boolean) => {
+      // Ensure match rewards are finalized idempotently before leaving
+      if (result && !result.claimed) {
+        recordMatchOutcome(result);
+      }
+
+      // Leave any active Socket.IO match room and clear room state
+      if (activeMatchConfig.roomId) {
+        const playerId = state.auth?.id || state.guestId;
+        socketService.getSocket()?.emit('room:leave', {
+          roomId: activeMatchConfig.roomId,
+          playerId,
+        });
+        socketService.disconnect();
+        setActiveMatchConfig((prev) => ({
+          ...prev,
+          roomId: undefined,
+          roomCode: undefined,
+        }));
+      }
+
+      // Clear temporary in-memory match result (persisted state.lastMatch remains)
+      setActiveMatchResult(null);
+
+      // Replace history entry so browser Back cannot reopen the finished match
+      navigate('/', {
+        replace: true,
+        state: openMatchConfig ? { openMatchConfig: true } : undefined,
+      });
+    },
+    [
+      result,
+      recordMatchOutcome,
+      activeMatchConfig.roomId,
+      state.auth?.id,
+      state.guestId,
+      setActiveMatchConfig,
+      setActiveMatchResult,
+      navigate,
+    ]
+  );
+
   if (!result || !progression) {
     return (
       <div className="phone-shell items-center justify-center p-6 text-center gap-4">
@@ -64,8 +117,12 @@ export const ResultsScreen: React.FC = () => {
         <h1 className="text-xl font-black text-[#4b4b4b]">
           No match results yet
         </h1>
-        <ChunkyButton variant="green" size="lg" onClick={() => navigate('/')}>
-          Back Home
+        <ChunkyButton
+          variant="white"
+          size="lg"
+          onClick={() => navigate('/', { replace: true })}
+        >
+          RETURN TO HOME
         </ChunkyButton>
       </div>
     );
@@ -243,9 +300,7 @@ export const ResultsScreen: React.FC = () => {
           variant="green"
           size="lg"
           fullWidth
-          onClick={() =>
-            navigate('/', { replace: true, state: { openMatchConfig: true } })
-          }
+          onClick={() => handleLeaveResults(true)}
         >
           PLAY AGAIN
         </ChunkyButton>
@@ -253,9 +308,9 @@ export const ResultsScreen: React.FC = () => {
           variant="white"
           size="md"
           fullWidth
-          onClick={() => navigate('/', { replace: true })}
+          onClick={() => handleLeaveResults(false)}
         >
-          BACK HOME
+          RETURN TO HOME
         </ChunkyButton>
       </motion.footer>
 
