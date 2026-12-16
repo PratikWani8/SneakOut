@@ -134,7 +134,7 @@ export const PuneMap: React.FC<PuneMapProps> = ({
         center={[center.lat, center.lng]}
         zoom={16}
         zoomControl={false}
-        attributionControl={true}
+        attributionControl={false}
         className="w-full h-full z-0"
       >
         <TileLayer
