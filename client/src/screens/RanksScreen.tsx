@@ -115,14 +115,6 @@ export const RanksScreen: React.FC = () => {
           </div>
         </section>
 
-        {/* Data source notice */}
-        <div className="bg-[#f5f9fc] border border-[#dce9f5] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2">
-          <span className="text-[11px] font-extrabold text-[#1899d6]">
-            Demo Pune players are clearly marked &ldquo;Demo&rdquo;; signed-in
-            accounts appear as &ldquo;Live&rdquo;.
-          </span>
-        </div>
-
         {/* Top 3 Podium */}
         {topThree.length > 0 && (
           <section className="grid grid-cols-3 gap-2 pt-1">
@@ -219,9 +211,6 @@ export const RanksScreen: React.FC = () => {
                           </span>
                         )}
                       </div>
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#afafaf]">
-                        {entry.isDemoSeed ? 'Demo Seed' : 'Live Player'}
-                      </span>
                     </div>
                   </div>
 
