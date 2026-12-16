@@ -441,21 +441,24 @@ export const MatchScreen: React.FC = () => {
             </div>
           </div>
 
-          {/* Zone Health Bar (highlighted when outside or damaged) */}
-          {(outsideZone || (human && human.zoneHealth < 100)) && (
+          {/* Zone Health / HP Bar (always visible; highlighted in danger zone for hiders & seekers in both Sim and GPS modes) */}
+          {human && (
             <div className="pt-0.5">
               <div className="flex justify-between text-[10px] font-black uppercase mb-0.5">
-                <span className="text-[#ff4b4b]">
-                  {outsideZone ? 'Outside Safe Zone! Return now!' : 'Zone Health'}
+                <span className={outsideZone ? 'text-[#ff4b4b] animate-pulse' : 'text-[#58a700]'}>
+                  {outsideZone ? 'Danger Zone! HP Decreasing!' : 'Zone HP'}
                 </span>
-                <span className="text-[#4b4b4b]">
-                  {Math.round(human?.zoneHealth ?? 100)}%
+                <span className={outsideZone ? 'text-[#ff4b4b]' : 'text-[#4b4b4b]'}>
+                  {Math.round(human.zoneHealth)}%
                 </span>
               </div>
-              <div className="h-2 bg-[#ffe2e2] rounded-full overflow-hidden">
+              <div className={outsideZone ? 'h-2 bg-[#ffe2e2] rounded-full overflow-hidden' : 'h-2 bg-[#e9fad8] rounded-full overflow-hidden'}>
                 <div
-                  className="h-full bg-[#ff4b4b] transition-all duration-150"
-                  style={{ width: `${human?.zoneHealth ?? 100}%` }}
+                  className={[
+                    'h-full transition-all duration-150',
+                    outsideZone ? 'bg-[#ff4b4b]' : 'bg-[#58cc02]',
+                  ].join(' ')}
+                  style={{ width: `${human.zoneHealth}%` }}
                 />
               </div>
             </div>
