@@ -345,13 +345,16 @@ export function stepSimulation(
           }
         }
 
-        // Keep bot seeker inside zone
+        // Keep bot seeker inside shrinking safe zone
         const distFromCenter = distanceMeters(prev.zoneCenter, p);
-        if (distFromCenter > zoneRadius * 0.88) {
+        const safeLimit = Math.min(zoneRadius, targetZoneRadius) * 0.85;
+        const outsideCurrentZone = distFromCenter > zoneRadius;
+        if (outsideCurrentZone || distFromCenter > safeLimit) {
           moveBearing = bearingDegrees(p, prev.zoneCenter);
         }
 
-        const stepM = botBaseSpeedMps * 1.08 * dtSec;
+        const speedMultiplier = outsideCurrentZone ? 1.28 : 1.08;
+        const stepM = botBaseSpeedMps * speedMultiplier * dtSec;
         const nextPt = moveCoordinate(p, stepM, moveBearing);
         p.lat = nextPt.lat;
         p.lng = nextPt.lng;
@@ -359,6 +362,8 @@ export function stepSimulation(
         // Bot hider behavior
         const distFromCenter = distanceMeters(prev.zoneCenter, p);
         const distToSeeker = seeker ? distanceMeters(p, seeker) : 999;
+        const safeLimit = Math.min(zoneRadius, targetZoneRadius) * 0.82;
+        const outsideCurrentZone = distFromCenter > zoneRadius;
 
         // Strategic cloak if seeker is getting close
         if (
@@ -371,8 +376,8 @@ export function stepSimulation(
         }
 
         let moveBearing = p.wanderAngle;
-        if (distFromCenter > zoneRadius * 0.8) {
-          // Move back toward safe zone center
+        if (outsideCurrentZone || distFromCenter > safeLimit) {
+          // Return toward safe zone center when zone shrinks or bot is outside
           moveBearing = bearingDegrees(p, prev.zoneCenter);
         } else if (seeker && distToSeeker < 95 && phase !== 'HIDER_SCATTER') {
           // Run away from seeker
@@ -382,39 +387,48 @@ export function stepSimulation(
           moveBearing = p.wanderAngle;
         }
 
-        const speed = phase === 'HIDER_SCATTER' ? botBaseSpeedMps * 1.25 : botBaseSpeedMps * 0.92;
+        const speed = outsideCurrentZone
+          ? botBaseSpeedMps * 1.28
+          : phase === 'HIDER_SCATTER'
+            ? botBaseSpeedMps * 1.25
+            : botBaseSpeedMps * 0.92;
         const nextPt = moveCoordinate(p, speed * dtSec, moveBearing);
         p.lat = nextPt.lat;
         p.lng = nextPt.lng;
       }
     }
 
-    // Zone health & grace period evaluation
+    // Zone health & danger zone HP decrease for both hiders and seekers
     const distFromCenter = distanceMeters(prev.zoneCenter, p);
     if (distFromCenter > zoneRadius) {
       if (p.outsideZoneSince === null) {
         p.outsideZoneSince = nowMs;
         if (p.isHuman) {
           events.push({
-            text: 'Move back inside the circle!',
+            text: 'Danger zone! Return to the safe circle!',
             tone: 'orange',
             sound: 'warning',
           });
         }
-      } else {
-        const graceMs = p.isHuman && hasZoneShield ? 7000 : 3500;
-        if (nowMs - p.outsideZoneSince > graceMs) {
-          const drainRate = p.isHuman && hasZoneShield ? 8 : 16; // health per sec
-          p.zoneHealth = Math.max(0, p.zoneHealth - drainRate * dtSec);
-          if (p.zoneHealth <= 0) {
-            p.alive = false;
-            if (p.isHuman) {
-              events.push({
-                text: 'Eliminated by the shrinking zone!',
-                tone: 'red',
-                sound: 'warning',
-              });
-            }
+      }
+
+      const graceMs = p.isHuman && hasZoneShield ? 2000 : 0;
+      if (nowMs - p.outsideZoneSince >= graceMs) {
+        const drainRate = p.isHuman && hasZoneShield ? 7 : 14; // HP per sec
+        p.zoneHealth = Math.max(0, p.zoneHealth - drainRate * dtSec);
+        if (p.zoneHealth <= 0) {
+          p.alive = false;
+          if (p.isHuman) {
+            events.push({
+              text: 'Eliminated by the danger zone!',
+              tone: 'red',
+              sound: 'warning',
+            });
+          } else {
+            events.push({
+              text: `${p.name} was eliminated by the danger zone!`,
+              tone: 'orange',
+            });
           }
         }
       }
@@ -461,8 +475,8 @@ export function stepSimulation(
     };
   }
 
-  // If human is seeker and out of zone health
-  if (human && human.role === 'seeker' && !human.alive) {
+  // If seeker (human or bot) is eliminated by the danger zone
+  if (seeker && !seeker.alive) {
     return {
       ...prev,
       phase: 'MATCH_COMPLETE',
@@ -474,7 +488,10 @@ export function stepSimulation(
       participants,
       distanceWalked,
       winner: 'hiders',
-      events,
+      events: [
+        ...events,
+        { text: 'Seeker eliminated by the danger zone! Hiders win!', tone: 'green' },
+      ],
     };
   }
 
