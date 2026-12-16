@@ -83,6 +83,7 @@ export const MatchScreen: React.FC = () => {
 
   const joystickRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const completedHandledRef = useRef(false);
+  const navTimeoutRef = useRef<number | null>(null);
 
   // Play start sound once
   useEffect(() => {
@@ -247,14 +248,53 @@ export const MatchScreen: React.FC = () => {
     setActiveMatchResult(finalized);
     soundManager.play(finalized.won ? 'victory' : 'defeat');
 
-    const t = window.setTimeout(() => {
+    navTimeoutRef.current = window.setTimeout(() => {
       navigate('/results', { replace: true });
     }, 900);
-    return () => window.clearTimeout(t);
   }, [
     snapshot,
     activeMatchConfig,
     recordMatchOutcome,
+    setActiveMatchResult,
+    navigate,
+  ]);
+
+  // Clean up navigation timeout only on unmount
+  useEffect(() => {
+    return () => {
+      if (navTimeoutRef.current !== null) {
+        window.clearTimeout(navTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  const handleReturnHomeFromMatch = useCallback(() => {
+    if (navTimeoutRef.current !== null) {
+      window.clearTimeout(navTimeoutRef.current);
+      navTimeoutRef.current = null;
+    }
+    if (watchIdRef.current !== null && 'geolocation' in navigator) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    if (activeMatchConfig.roomId) {
+      socketService.getSocket()?.emit('room:leave', {
+        roomId: activeMatchConfig.roomId,
+        playerId: humanId,
+      });
+      socketService.disconnect();
+      setActiveMatchConfig((prev) => ({
+        ...prev,
+        roomId: undefined,
+        roomCode: undefined,
+      }));
+    }
+    setActiveMatchResult(null);
+    navigate('/', { replace: true });
+  }, [
+    activeMatchConfig.roomId,
+    humanId,
+    setActiveMatchConfig,
     setActiveMatchResult,
     navigate,
   ]);
@@ -664,6 +704,60 @@ export const MatchScreen: React.FC = () => {
         </div>
       )}
 
+      {/* Match Complete / Eliminated Quick Overlay (both Simulation & GPS modes) */}
+      {snapshot.phase === 'MATCH_COMPLETE' && (
+        <div className="absolute inset-0 z-[660] bg-[#142536]/75 backdrop-blur-sm flex items-center justify-center p-5">
+          <div className="bg-white rounded-[28px] border-2 border-[#e5e5e5] p-6 w-full text-center space-y-4 shadow-2xl">
+            <Peeko
+              expression={
+                (snapshot.humanRole === 'hider' && snapshot.winner === 'hiders') ||
+                (snapshot.humanRole === 'seeker' && snapshot.winner === 'seeker')
+                  ? 'cheering'
+                  : 'sheepish'
+              }
+              size={105}
+              className="mx-auto"
+            />
+            <div>
+              <h2 className="text-2xl font-black text-[#4b4b4b]">
+                {human && !human.alive
+                  ? human.zoneHealth <= 0
+                    ? 'Eliminated by Danger Zone!'
+                    : 'Tagged by Seeker!'
+                  : 'Match Complete!'}
+              </h2>
+              <p className="text-xs font-bold text-[#777777] mt-1">
+                Opening your match results…
+              </p>
+            </div>
+            <div className="space-y-2">
+              <ChunkyButton
+                variant="green"
+                size="md"
+                fullWidth
+                onClick={() => {
+                  if (navTimeoutRef.current !== null) {
+                    window.clearTimeout(navTimeoutRef.current);
+                    navTimeoutRef.current = null;
+                  }
+                  navigate('/results', { replace: true });
+                }}
+              >
+                View Results
+              </ChunkyButton>
+              <ChunkyButton
+                variant="white"
+                size="md"
+                fullWidth
+                onClick={handleReturnHomeFromMatch}
+              >
+                RETURN TO HOME
+              </ChunkyButton>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Pause Overlay */}
       <AnimatePresence>
         {paused && (
@@ -724,7 +818,7 @@ export const MatchScreen: React.FC = () => {
                     <ChunkyButton
                       variant="red"
                       size="sm"
-                      onClick={() => navigate('/', { replace: true })}
+                      onClick={handleReturnHomeFromMatch}
                     >
                       Confirm Leave
                     </ChunkyButton>
