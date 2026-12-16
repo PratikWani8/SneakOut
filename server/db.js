@@ -37,6 +37,7 @@ export const DEFAULT_SHOP_ITEMS = [
 export const memoryStore = {
   users: new Map(), // id -> user object
   usersByEmail: new Map(), // email -> id
+  usersByUsername: new Map(), // normalizedUsername -> id
   statsByUser: new Map(), // userId -> stats object
   rooms: new Map(), // roomId -> room object
   roomCodeIndex: new Map(), // roomCode -> roomId
