@@ -31,10 +31,17 @@ export const RoomsScreen: React.FC = () => {
       setRoom(updated);
     };
     const onMatchStarted = (payload: {
+      matchId?: string;
       roomId: string;
       roomCode: string;
       settings: RoomState['settings'];
       roles: Record<string, PlayerRole>;
+      members?: Array<{
+        id: string;
+        username: string;
+        avatarColor: string;
+        role: PlayerRole;
+      }>;
     }) => {
       const preset =
         PUNE_PRESETS.find((p) => p.id === payload.settings.presetId) ||
@@ -42,6 +49,15 @@ export const RoomsScreen: React.FC = () => {
       const assignedRole = payload.roles[playerId] || 'hider';
       const teamSize = payload.settings.teamSize ?? 6;
       const includeBots = payload.settings.includeBots ?? true;
+      const rawMembers = payload.members || [];
+      const roomMembers = rawMembers.map((m) => ({
+        id: m.id,
+        username: m.username,
+        avatarColor: m.avatarColor || '#1cb0f6',
+        role: ((payload.roles[m.id] || m.role) === 'seeker'
+          ? 'seeker'
+          : 'hider') as 'hider' | 'seeker',
+      }));
       setActiveMatchConfig((prev) => ({
         ...prev,
         role: assignedRole,
@@ -53,6 +69,8 @@ export const RoomsScreen: React.FC = () => {
         preset,
         roomId: payload.roomId,
         roomCode: payload.roomCode,
+        roomMatchId: payload.matchId,
+        roomMembers,
       }));
       showToast('Room match starting!', 'green');
       navigate('/match');
