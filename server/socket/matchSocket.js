@@ -285,6 +285,12 @@ export function attachMatchSockets(io) {
         roomCode: room.roomCode,
         settings: room.settings,
         roles,
+        members: members.map((m) => ({
+          id: m.id,
+          username: m.username,
+          avatarColor: m.avatarColor || '#1cb0f6',
+          role: roles[m.id] || 'hider',
+        })),
       });
     });
 

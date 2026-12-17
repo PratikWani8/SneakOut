@@ -93,6 +93,13 @@ export interface MatchConfig {
   botSpeedMultiplier: number;
   roomId?: string;
   roomCode?: string;
+  roomMatchId?: string;
+  roomMembers?: Array<{
+    id: string;
+    username: string;
+    role: ActiveRole;
+    avatarColor: string;
+  }>;
   gpsSafetyConfirmed?: boolean;
 }
 

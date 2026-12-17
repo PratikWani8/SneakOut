@@ -84,12 +84,123 @@ export const MatchScreen: React.FC = () => {
   const joystickRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const completedHandledRef = useRef(false);
   const navTimeoutRef = useRef<number | null>(null);
+  const lastMoveEmitAtRef = useRef<number>(0);
 
   // Play start sound once
   useEffect(() => {
     soundManager.play('start');
     showToast('Hiders are scattering…', 'blue');
   }, [showToast]);
+
+  // Multiplayer room Socket.IO sync (positions, cloak, scan, tag, match end)
+  useEffect(() => {
+    const roomId = activeMatchConfig.roomId;
+    if (!roomId) return;
+
+    const socket = socketService.connect();
+
+    // Broadcast initial spawn position to other room members
+    const initialHuman = snapshot.participants.find((p) => p.isHuman);
+    if (initialHuman) {
+      socket.emit('player:move', {
+        roomId,
+        matchId: snapshot.matchId,
+        playerId: humanId,
+        lat: initialHuman.lat,
+        lng: initialHuman.lng,
+      });
+    }
+
+    const onPlayerMove = (payload: {
+      playerId: string;
+      lat: number;
+      lng: number;
+    }) => {
+      if (payload.playerId === humanId) return;
+      setSnapshot((prev) => ({
+        ...prev,
+        participants: prev.participants.map((p) =>
+          p.id === payload.playerId
+            ? { ...p, lat: payload.lat, lng: payload.lng }
+            : p
+        ),
+      }));
+    };
+
+    const onPlayerCloak = (payload: {
+      playerId: string;
+      durationSec: number;
+    }) => {
+      if (payload.playerId === humanId) return;
+      const until = Date.now() + payload.durationSec * 1000;
+      setSnapshot((prev) => ({
+        ...prev,
+        participants: prev.participants.map((p) =>
+          p.id === payload.playerId ? { ...p, cloakedUntil: until } : p
+        ),
+      }));
+    };
+
+    const onPlayerScan = (payload: {
+      seekerId: string;
+      scanRadius: number;
+      detectedIds: string[];
+    }) => {
+      const now = Date.now();
+      setSnapshot((prev) => ({
+        ...prev,
+        lastScanAt: now,
+        lastScanRadius: payload.scanRadius,
+        participants: prev.participants.map((p) =>
+          payload.detectedIds.includes(p.id)
+            ? { ...p, detectedUntil: now + 6000 }
+            : p
+        ),
+      }));
+    };
+
+    const onPlayerTag = (payload: { seekerId: string; targetId: string }) => {
+      setSnapshot((prev) => {
+        const target = prev.participants.find((p) => p.id === payload.targetId);
+        if (target) {
+          showToast(
+            `${target.name} was tagged!`,
+            target.isHuman ? 'red' : 'orange'
+          );
+          soundManager.play('tag');
+        }
+        return {
+          ...prev,
+          participants: prev.participants.map((p) =>
+            p.id === payload.targetId ? { ...p, alive: false } : p
+          ),
+        };
+      });
+    };
+
+    const onMatchEnd = (payload: { winner: 'hiders' | 'seeker' }) => {
+      setSnapshot((prev) => ({
+        ...prev,
+        phase: 'MATCH_COMPLETE',
+        winner: payload.winner,
+      }));
+    };
+
+    socket.on('player:move', onPlayerMove);
+    socket.on('player:cloak', onPlayerCloak);
+    socket.on('player:scan', onPlayerScan);
+    socket.on('player:tag', onPlayerTag);
+    socket.on('match:end', onMatchEnd);
+
+    return () => {
+      socket.off('player:move', onPlayerMove);
+      socket.off('player:cloak', onPlayerCloak);
+      socket.off('player:scan', onPlayerScan);
+      socket.off('player:tag', onPlayerTag);
+      socket.off('match:end', onMatchEnd);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeMatchConfig.roomId, humanId, showToast]);
 
   // Real GPS watchPosition handling
   const startGpsWatch = useCallback(() => {
@@ -217,6 +328,31 @@ export const MatchScreen: React.FC = () => {
             if (ev.sound) soundManager.play(ev.sound);
           }
         }
+
+        // Broadcast human movement in room simulation mode (throttled ~150ms)
+        if (
+          activeMatchConfig.roomId &&
+          activeMatchConfig.mode === 'simulation' &&
+          tickNow - lastMoveEmitAtRef.current >= 150
+        ) {
+          const prevHuman = prev.participants.find((p) => p.isHuman);
+          const nextHuman = next.participants.find((p) => p.isHuman);
+          if (
+            nextHuman &&
+            (!prevHuman ||
+              prevHuman.lat !== nextHuman.lat ||
+              prevHuman.lng !== nextHuman.lng)
+          ) {
+            lastMoveEmitAtRef.current = tickNow;
+            socketService.getSocket()?.emit('player:move', {
+              roomId: activeMatchConfig.roomId,
+              matchId: next.matchId,
+              playerId: humanId,
+              lat: nextHuman.lat,
+              lng: nextHuman.lng,
+            });
+          }
+        }
         return next;
       });
     }, 100);
@@ -303,21 +439,53 @@ export const MatchScreen: React.FC = () => {
     const res = triggerHumanCloak(snapshot, nowMs, state.ownedUpgrades);
     setSnapshot(res.snapshot);
     showToast(res.message, res.ok ? 'purple' : 'orange');
-    if (res.ok) soundManager.play('cloak');
+    if (res.ok) {
+      soundManager.play('cloak');
+      if (activeMatchConfig.roomId) {
+        socketService.getSocket()?.emit('player:cloak', {
+          roomId: activeMatchConfig.roomId,
+          matchId: snapshot.matchId,
+          playerId: humanId,
+          durationSec: state.ownedUpgrades.includes('cloak_plus') ? 12 : 8,
+        });
+      }
+    }
   };
 
   const handleScan = () => {
     const res = triggerHumanScan(snapshot, nowMs, state.ownedUpgrades);
     setSnapshot(res.snapshot);
     showToast(res.message, res.ok ? 'blue' : 'orange');
-    if (res.ok) soundManager.play('scan');
+    if (res.ok) {
+      soundManager.play('scan');
+      if (activeMatchConfig.roomId) {
+        socketService.getSocket()?.emit('player:scan', {
+          roomId: activeMatchConfig.roomId,
+          matchId: snapshot.matchId,
+          seekerId: humanId,
+          scanRadius: state.ownedUpgrades.includes('long_range_scanner')
+            ? 400
+            : 260,
+        });
+      }
+    }
   };
 
   const handleTag = () => {
     const res = triggerHumanTag(snapshot, nowMs);
     setSnapshot(res.snapshot);
     showToast(res.message, res.ok ? 'green' : 'orange');
-    if (res.ok) soundManager.play('tag');
+    if (res.ok) {
+      soundManager.play('tag');
+      if (activeMatchConfig.roomId && tagCheck.nearestTarget) {
+        socketService.getSocket()?.emit('player:tag', {
+          roomId: activeMatchConfig.roomId,
+          matchId: snapshot.matchId,
+          seekerId: humanId,
+          targetId: tagCheck.nearestTarget.id,
+        });
+      }
+    }
   };
 
   const handleSwitchToSimulation = () => {
