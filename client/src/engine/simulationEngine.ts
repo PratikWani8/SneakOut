@@ -123,10 +123,41 @@ export function createInitialMatchSnapshot(
     wanderAngle: Math.random() * 360,
   });
 
+  // Spawn remote human room members (multiplayer rooms)
+  if (config.roomMembers && config.roomMembers.length > 0) {
+    for (const member of config.roomMembers) {
+      if (member.id === humanId) continue;
+      const memberSpawn =
+        member.role === 'seeker'
+          ? center
+          : randomPointInCircle(center, initialRadius * 0.25, initialRadius * 0.72);
+      participants.push({
+        id: member.id,
+        name: member.username,
+        role: member.role,
+        isBot: false,
+        isHuman: false,
+        lat: memberSpawn.lat,
+        lng: memberSpawn.lng,
+        alive: true,
+        cloakedUntil: 0,
+        cloakCooldownUntil: 0,
+        scanCooldownUntil: 0,
+        zoneHealth: 100,
+        outsideZoneSince: null,
+        taggedCount: 0,
+        avatarColor: member.avatarColor || '#1cb0f6',
+        detectedUntil: member.role === 'seeker' ? Date.now() + 9999999 : 0,
+        wanderAngle: 0,
+      });
+    }
+  }
+
   // Spawn AI bots only if includeBots is not explicitly false
   if (config.includeBots !== false) {
+    const hasHumanSeeker = participants.some((p) => p.role === 'seeker');
     // Ensure 1 Seeker and config.hiderCount Hiders total
-    if (resolvedRole === 'hider') {
+    if (!hasHumanSeeker) {
       // Spawn 1 bot seeker at center
       participants.push({
         id: 'bot_seeker',
@@ -149,8 +180,8 @@ export function createInitialMatchSnapshot(
       });
     }
 
-    const hiderBotsNeeded =
-      resolvedRole === 'hider' ? Math.max(1, config.hiderCount - 1) : config.hiderCount;
+    const existingHiderCount = participants.filter((p) => p.role === 'hider').length;
+    const hiderBotsNeeded = Math.max(0, config.hiderCount - existingHiderCount);
 
     for (let i = 0; i < hiderBotsNeeded; i++) {
       const pt = randomPointInCircle(
@@ -181,7 +212,9 @@ export function createInitialMatchSnapshot(
   }
 
   return {
-    matchId: `match_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    matchId:
+      config.roomMatchId ||
+      `match_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     phase: 'HIDER_SCATTER',
     phaseIndex: 0,
     phaseRemainingSec: 12,
