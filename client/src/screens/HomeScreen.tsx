@@ -657,43 +657,82 @@ export const HomeScreen: React.FC = () => {
             </div>
           </div>
 
-          {/* Simulation Bot Speed */}
+          {/* Add Bots Toggle */}
           <div>
-            <div className="flex items-center justify-between mb-2">
-              <label className="text-xs font-black text-[#afafaf] uppercase tracking-wider">
-                Simulation Bot Speed
-              </label>
-              <span className="text-xs font-black text-[#1899d6]">
-                {activeMatchConfig.botSpeedMultiplier}x
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              {[0.75, 1, 1.4].map((spd) => {
-                const active = activeMatchConfig.botSpeedMultiplier === spd;
+            <label className="block text-xs font-black text-[#afafaf] uppercase tracking-wider mb-2">
+              Add Bots
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { value: true, label: 'Yes (Add Bots)' },
+                { value: false, label: 'No (No Bots)' },
+              ].map((opt) => {
+                const active = (activeMatchConfig.includeBots ?? true) === opt.value;
                 return (
                   <button
-                    key={spd}
+                    key={String(opt.value)}
                     type="button"
-                    onClick={() => {
+                    onClick={() =>
                       setActiveMatchConfig((p) => ({
                         ...p,
-                        botSpeedMultiplier: spd,
-                      }));
-                      updateSettings({ botSpeedMultiplier: spd });
-                    }}
+                        includeBots: opt.value,
+                      }))
+                    }
                     className={[
                       'py-2.5 rounded-2xl border-2 text-xs font-black cursor-pointer',
                       active
-                        ? 'bg-[#ddf4ff] border-[#1cb0f6] text-[#1899d6]'
+                        ? opt.value
+                          ? 'bg-[#e9fad8] border-[#58cc02] text-[#58a700]'
+                          : 'bg-[#fff3d6] border-[#ff9600] text-[#d97a00]'
                         : 'bg-white border-[#e5e5e5] text-[#4b4b4b]',
                     ].join(' ')}
                   >
-                    {spd === 0.75 ? 'Chill' : spd === 1 ? 'Normal' : 'Fast'}
+                    {opt.label}
                   </button>
                 );
               })}
             </div>
           </div>
+
+          {/* Simulation Bot Speed */}
+          {(activeMatchConfig.includeBots ?? true) && (
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-xs font-black text-[#afafaf] uppercase tracking-wider">
+                  Simulation Bot Speed
+                </label>
+                <span className="text-xs font-black text-[#1899d6]">
+                  {activeMatchConfig.botSpeedMultiplier}x
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {[0.75, 1, 1.4].map((spd) => {
+                  const active = activeMatchConfig.botSpeedMultiplier === spd;
+                  return (
+                    <button
+                      key={spd}
+                      type="button"
+                      onClick={() => {
+                        setActiveMatchConfig((p) => ({
+                          ...p,
+                          botSpeedMultiplier: spd,
+                        }));
+                        updateSettings({ botSpeedMultiplier: spd });
+                      }}
+                      className={[
+                        'py-2.5 rounded-2xl border-2 text-xs font-black cursor-pointer',
+                        active
+                          ? 'bg-[#ddf4ff] border-[#1cb0f6] text-[#1899d6]'
+                          : 'bg-white border-[#e5e5e5] text-[#4b4b4b]',
+                      ].join(' ')}
+                    >
+                      {spd === 0.75 ? 'Chill' : spd === 1 ? 'Normal' : 'Fast'}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Pune Starting Area Preset (Simulation) or Current GPS Notice */}
           {activeMatchConfig.mode === 'simulation' ? (
