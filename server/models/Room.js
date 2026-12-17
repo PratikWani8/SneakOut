@@ -25,6 +25,8 @@ const roomSchema = new mongoose.Schema({
     pace: { type: String, default: 'demo' },
     mode: { type: String, default: 'simulation' },
     presetId: { type: String, default: 'shivajinagar' },
+    teamSize: { type: Number, default: 6 },
+    includeBots: { type: Boolean, default: true },
   },
   status: {
     type: String,
