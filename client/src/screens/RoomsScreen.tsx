@@ -177,11 +177,11 @@ export const RoomsScreen: React.FC = () => {
 
   const handleShareInvite = async () => {
     if (!room) return;
-    const shareText = `Join my SneakOut Pune room! Code: ${room.roomCode} — Hide. Seek. Stay inside the circle.`;
+    const shareText = `Join my SneakOut Private team room! Code: ${room.roomCode} — Hide. Seek. Stay inside the circle.`;
     if (navigator.share) {
       try {
         await navigator.share({
-          title: 'SneakOut — Pune Room Invite',
+          title: 'SneakOut — Private Team Room Invite',
           text: shareText,
           url: window.location.origin,
         });
@@ -303,7 +303,7 @@ export const RoomsScreen: React.FC = () => {
                 Play with friends
               </h1>
               <p className="text-xs font-bold text-[#afafaf] mt-1">
-                Private Pune Squad Rooms
+                Private Team Rooms
               </p>
             </div>
           </div>
@@ -315,7 +315,7 @@ export const RoomsScreen: React.FC = () => {
                 : 'bg-[#fff3d6] text-[#d97a00]',
             ].join(' ')}
           >
-            {socketConnected ? 'Socket Live' : 'Local Mode'}
+            {socketConnected ? 'Live' : 'Local Mode'}
           </span>
         </div>
       </header>
@@ -370,11 +370,11 @@ export const RoomsScreen: React.FC = () => {
             <div className="flex-1 flex flex-col items-center justify-center text-center py-6 px-4 bg-[#f8fbfd] border-2 border-dashed border-[#dce9f5] rounded-[24px]">
               <Peeko expression="shrugging" size={120} />
               <p className="text-base font-black text-[#4b4b4b] mt-3">
-                No friends hiding yet? Invite your squad!
+                No friends hiding yet? Invite your team!
               </p>
               <p className="text-xs font-bold text-[#777777] mt-1 max-w-[260px]">
                 Create a room to get a shareable code, pick roles, and launch a
-                synchronized match across Pune.
+                synchronized match across your zone.
               </p>
             </div>
           </>
@@ -485,10 +485,10 @@ export const RoomsScreen: React.FC = () => {
             <div className="bg-white border-2 border-[#e5e5e5] rounded-[20px] p-4 space-y-2.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-black text-[#afafaf] uppercase tracking-wider">
-                  Squad Members ({room.members.length}/6)
+                  Team Members ({room.members.length}/6)
                 </h2>
                 <span className="text-xs font-extrabold text-[#1899d6]">
-                  Pune · {room.settings.arenaSize}m
+                  Zone · {room.settings.arenaSize}m
                 </span>
               </div>
 
