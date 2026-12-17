@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Copy, Share2, Crown, Check, LogOut } from 'lucide-react';
+import { Copy, Share2, Crown, Check, LogOut, SlidersHorizontal } from 'lucide-react';
 import { Peeko } from '../components/Peeko';
 import { ChunkyButton } from '../components/ui/ChunkyButton';
-import { DoorIcon, GhostIcon } from '../components/icons/GameIcons';
+import { BottomSheet } from '../components/ui/BottomSheet';
+import { DoorIcon, GhostIcon, RadarIcon } from '../components/icons/GameIcons';
 import { useGame } from '../context/GameContext';
 import { api } from '../services/api';
 import { socketService } from '../services/socket';
 import { PUNE_PRESETS } from '../data/puneLocations';
-import { ArenaSize, PlayerRole, RoomState } from '../types/game';
+import { ArenaSize, GameMode, MatchPace, PlayerRole, RoomState } from '../types/game';
 
 export const RoomsScreen: React.FC = () => {
   const navigate = useNavigate();
@@ -17,6 +18,7 @@ export const RoomsScreen: React.FC = () => {
   const [joinCode, setJoinCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [socketConnected, setSocketConnected] = useState(false);
+  const [configOpen, setConfigOpen] = useState(false);
 
   const playerId = state.auth?.id || state.guestId;
 
@@ -38,12 +40,16 @@ export const RoomsScreen: React.FC = () => {
         PUNE_PRESETS.find((p) => p.id === payload.settings.presetId) ||
         PUNE_PRESETS[0];
       const assignedRole = payload.roles[playerId] || 'hider';
+      const teamSize = payload.settings.teamSize ?? 6;
+      const includeBots = payload.settings.includeBots ?? true;
       setActiveMatchConfig((prev) => ({
         ...prev,
         role: assignedRole,
         mode: payload.settings.mode,
         pace: payload.settings.pace,
         arenaSize: payload.settings.arenaSize,
+        hiderCount: Math.max(1, teamSize - 1),
+        includeBots,
         preset,
         roomId: payload.roomId,
         roomCode: payload.roomCode,
@@ -83,6 +89,8 @@ export const RoomsScreen: React.FC = () => {
             pace: 'demo',
             mode: 'simulation',
             presetId: PUNE_PRESETS[0].id,
+            teamSize: 6,
+            includeBots: true,
           },
         },
         state.auth?.token
@@ -118,6 +126,8 @@ export const RoomsScreen: React.FC = () => {
           pace: 'demo',
           mode: 'simulation',
           presetId: PUNE_PRESETS[0].id,
+          teamSize: 6,
+          includeBots: true,
         },
         status: 'waiting',
       });
@@ -240,17 +250,19 @@ export const RoomsScreen: React.FC = () => {
     );
   };
 
-  const handleArenaChange = (arenaSize: ArenaSize) => {
+  const handleSettingsChange = (partial: Partial<RoomState['settings']>) => {
     if (!room || room.hostId !== playerId) return;
+    const nextSettings: RoomState['settings'] = {
+      ...room.settings,
+      ...partial,
+    };
     const socket = socketService.connect();
     socket.emit('room:settings', {
       roomId: room.roomId,
       playerId,
-      settings: { ...room.settings, arenaSize },
+      settings: nextSettings,
     });
-    setRoom((prev) =>
-      prev ? { ...prev, settings: { ...prev.settings, arenaSize } } : null
-    );
+    setRoom((prev) => (prev ? { ...prev, settings: nextSettings } : null));
   };
 
   const handleLeaveRoom = async () => {
@@ -275,12 +287,16 @@ export const RoomsScreen: React.FC = () => {
         PUNE_PRESETS.find((p) => p.id === room.settings.presetId) ||
         PUNE_PRESETS[0];
       const me = room.members.find((m) => m.id === playerId);
+      const teamSize = room.settings.teamSize ?? 6;
+      const includeBots = room.settings.includeBots ?? true;
       setActiveMatchConfig((prev) => ({
         ...prev,
         role: me?.role || 'hider',
         arenaSize: room.settings.arenaSize,
         pace: room.settings.pace,
         mode: room.settings.mode,
+        hiderCount: Math.max(1, teamSize - 1),
+        includeBots,
         preset,
         roomId: room.roomId,
         roomCode: room.roomCode,
@@ -291,6 +307,8 @@ export const RoomsScreen: React.FC = () => {
 
   const isHost = room?.hostId === playerId;
   const me = room?.members.find((m) => m.id === playerId);
+  const currentPreset =
+    PUNE_PRESETS.find((p) => p.id === room?.settings.presetId) || PUNE_PRESETS[0];
 
   return (
     <div className="flex-1 flex flex-col pb-24">
@@ -454,38 +472,82 @@ export const RoomsScreen: React.FC = () => {
               </div>
             </div>
 
-            {/* Host Controls */}
-            {isHost && (
-              <div className="bg-white border-2 border-[#e5e5e5] rounded-[20px] p-3.5 space-y-2.5">
+            {/* Match Settings Card (visible to all; configurable by Host) */}
+            <div className="bg-white border-2 border-[#e5e5e5] rounded-[20px] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-black text-[#ff9600] uppercase tracking-wider">
                   <Crown size={15} />
-                  Host Arena Controls
+                  Match Settings
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {([300, 500, 800] as ArenaSize[]).map((sz) => (
-                    <button
-                      key={sz}
-                      type="button"
-                      onClick={() => handleArenaChange(sz)}
-                      className={[
-                        'py-2 rounded-xl border-2 text-xs font-black cursor-pointer',
-                        room.settings.arenaSize === sz
-                          ? 'bg-[#fff3d6] border-[#ff9600] text-[#d97a00]'
-                          : 'bg-white border-[#e5e5e5] text-[#4b4b4b]',
-                      ].join(' ')}
-                    >
-                      {sz}m
-                    </button>
-                  ))}
+                {isHost && (
+                  <button
+                    type="button"
+                    onClick={() => setConfigOpen(true)}
+                    className="inline-flex items-center gap-1.5 bg-[#ddf4ff] hover:bg-[#c8ecff] border border-[#9ee0ff] text-[#1899d6] text-xs font-black px-3 py-1 rounded-full cursor-pointer transition-colors"
+                  >
+                    <SlidersHorizontal size={13} />
+                    Configure Match
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="bg-[#f8fafc] border border-[#e5e5e5] rounded-xl px-3 py-2">
+                  <div className="text-[10px] font-black text-[#afafaf] uppercase">
+                    Mode
+                  </div>
+                  <div className="font-black text-[#4b4b4b]">
+                    {room.settings.mode === 'gps' ? 'Real GPS' : 'Simulation'}
+                  </div>
+                </div>
+                <div className="bg-[#f8fafc] border border-[#e5e5e5] rounded-xl px-3 py-2">
+                  <div className="text-[10px] font-black text-[#afafaf] uppercase">
+                    Pace
+                  </div>
+                  <div className="font-black text-[#4b4b4b]">
+                    {room.settings.pace === 'standard' ? 'Standard (~3m)' : 'Demo (~90s)'}
+                  </div>
+                </div>
+                <div className="bg-[#f8fafc] border border-[#e5e5e5] rounded-xl px-3 py-2">
+                  <div className="text-[10px] font-black text-[#afafaf] uppercase">
+                    Arena Size
+                  </div>
+                  <div className="font-black text-[#4b4b4b]">
+                    {room.settings.arenaSize}m
+                  </div>
+                </div>
+                <div className="bg-[#f8fafc] border border-[#e5e5e5] rounded-xl px-3 py-2 truncate">
+                  <div className="text-[10px] font-black text-[#afafaf] uppercase">
+                    Location
+                  </div>
+                  <div className="font-black text-[#4b4b4b] truncate">
+                    {room.settings.mode === 'gps' ? 'Live GPS' : currentPreset.name}
+                  </div>
+                </div>
+                <div className="bg-[#f8fafc] border border-[#e5e5e5] rounded-xl px-3 py-2">
+                  <div className="text-[10px] font-black text-[#afafaf] uppercase">
+                    Team Size
+                  </div>
+                  <div className="font-black text-[#4b4b4b]">
+                    {room.settings.teamSize ?? 6} Players
+                  </div>
+                </div>
+                <div className="bg-[#f8fafc] border border-[#e5e5e5] rounded-xl px-3 py-2">
+                  <div className="text-[10px] font-black text-[#afafaf] uppercase">
+                    Bots
+                  </div>
+                  <div className="font-black text-[#4b4b4b]">
+                    {room.settings.includeBots === false ? 'No Bots' : 'Yes (AI Bots)'}
+                  </div>
                 </div>
               </div>
-            )}
+            </div>
 
             {/* Members List */}
             <div className="bg-white border-2 border-[#e5e5e5] rounded-[20px] p-4 space-y-2.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-black text-[#afafaf] uppercase tracking-wider">
-                  Team Members ({room.members.length}/6)
+                  Team Members ({room.members.length}/{room.settings.teamSize ?? 6})
                 </h2>
                 <span className="text-xs font-extrabold text-[#1899d6]">
                   Zone · {room.settings.arenaSize}m
@@ -561,6 +623,209 @@ export const RoomsScreen: React.FC = () => {
           </div>
         )}
       </main>
+
+      {/* Host Configure Match Settings Sheet */}
+      {room && isHost && (
+        <BottomSheet
+          open={configOpen}
+          onClose={() => setConfigOpen(false)}
+          title="Configure Match Settings"
+        >
+          <div className="space-y-4">
+            {/* Mode */}
+            <div>
+              <label className="block text-xs font-black text-[#afafaf] uppercase tracking-wider mb-2">
+                Game Mode
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 'simulation', label: 'Simulation' },
+                    { id: 'gps', label: 'Real GPS' },
+                  ] as Array<{ id: GameMode; label: string }>
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => handleSettingsChange({ mode: m.id })}
+                    className={[
+                      'py-2.5 px-3 rounded-2xl border-2 text-xs font-black cursor-pointer',
+                      room.settings.mode === m.id
+                        ? 'bg-[#ddf4ff] border-[#1cb0f6] text-[#1899d6]'
+                        : 'bg-white border-[#e5e5e5] text-[#4b4b4b]',
+                    ].join(' ')}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Pace */}
+            <div>
+              <label className="block text-xs font-black text-[#afafaf] uppercase tracking-wider mb-2">
+                Match Pace
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 'demo', label: 'Demo (~90s)' },
+                    { id: 'standard', label: 'Standard (~3m)' },
+                  ] as Array<{ id: MatchPace; label: string }>
+                ).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleSettingsChange({ pace: p.id })}
+                    className={[
+                      'py-2.5 px-3 rounded-2xl border-2 text-xs font-black cursor-pointer',
+                      room.settings.pace === p.id
+                        ? 'bg-[#e9fad8] border-[#58cc02] text-[#58a700]'
+                        : 'bg-white border-[#e5e5e5] text-[#4b4b4b]',
+                    ].join(' ')}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Arena Size */}
+            <div>
+              <label className="block text-xs font-black text-[#afafaf] uppercase tracking-wider mb-2">
+                Arena Size
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {([300, 500, 800] as ArenaSize[]).map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => handleSettingsChange({ arenaSize: sz })}
+                    className={[
+                      'py-2.5 rounded-2xl border-2 text-xs font-black cursor-pointer',
+                      room.settings.arenaSize === sz
+                        ? 'bg-[#fff3d6] border-[#ff9600] text-[#d97a00]'
+                        : 'bg-white border-[#e5e5e5] text-[#4b4b4b]',
+                    ].join(' ')}
+                  >
+                    {sz}m
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Pune Arena Location (for Simulation) */}
+            {room.settings.mode === 'simulation' && (
+              <div>
+                <label className="block text-xs font-black text-[#afafaf] uppercase tracking-wider mb-2">
+                  Pune Arena Location
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {PUNE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleSettingsChange({ presetId: preset.id })}
+                      className={[
+                        'text-left p-2.5 rounded-2xl border-2 cursor-pointer',
+                        room.settings.presetId === preset.id
+                          ? 'bg-[#e9fad8] border-[#58cc02]'
+                          : 'bg-white border-[#e5e5e5]',
+                      ].join(' ')}
+                    >
+                      <div className="text-xs font-black text-[#4b4b4b] truncate">
+                        {preset.name}
+                      </div>
+                      <div className="text-[10px] font-bold text-[#777777] truncate">
+                        {preset.areaHint}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Team Size */}
+            <div>
+              <label className="block text-xs font-black text-[#afafaf] uppercase tracking-wider mb-2">
+                Team Size
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {([2, 4, 6] as const).map((size) => (
+                  <button
+                    key={size}
+                    type="button"
+                    onClick={() => handleSettingsChange({ teamSize: size })}
+                    className={[
+                      'py-2.5 rounded-2xl border-2 text-xs font-black cursor-pointer',
+                      (room.settings.teamSize ?? 6) === size
+                        ? 'bg-[#f4e8ff] border-[#ce82ff] text-[#8e3bc9]'
+                        : 'bg-white border-[#e5e5e5] text-[#4b4b4b]',
+                    ].join(' ')}
+                  >
+                    {size} Players
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Add Bots */}
+            <div>
+              <label className="block text-xs font-black text-[#afafaf] uppercase tracking-wider mb-2">
+                Add Bots
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { value: true, label: 'Yes (Add Bots)' },
+                  { value: false, label: 'No (Players Only)' },
+                ].map((opt) => {
+                  const active = (room.settings.includeBots ?? true) === opt.value;
+                  return (
+                    <button
+                      key={String(opt.value)}
+                      type="button"
+                      onClick={() => handleSettingsChange({ includeBots: opt.value })}
+                      className={[
+                        'py-2.5 px-3 rounded-2xl border-2 text-xs font-black cursor-pointer',
+                        active
+                          ? opt.value
+                            ? 'bg-[#e9fad8] border-[#58cc02] text-[#58a700]'
+                            : 'bg-[#fff3d6] border-[#ff9600] text-[#d97a00]'
+                          : 'bg-white border-[#e5e5e5] text-[#4b4b4b]',
+                      ].join(' ')}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Summary */}
+            <div className="bg-[#f5f9fc] border-2 border-[#dce9f5] rounded-2xl p-3 flex items-center gap-2 text-xs font-extrabold text-[#1899d6]">
+              <RadarIcon size={16} />
+              <span>
+                {room.settings.mode === 'gps' ? 'Real GPS' : 'Simulation'} ·{' '}
+                {room.settings.pace === 'standard' ? 'Standard' : 'Demo'} ·{' '}
+                {room.settings.arenaSize}m · {room.settings.teamSize ?? 6} Players ·{' '}
+                {room.settings.includeBots === false ? 'No Bots' : 'Bots On'}
+              </span>
+            </div>
+
+            <ChunkyButton
+              variant="green"
+              size="lg"
+              fullWidth
+              onClick={() => {
+                setConfigOpen(false);
+                showToast('Room match settings updated!', 'green');
+              }}
+            >
+              Done
+            </ChunkyButton>
+          </div>
+        </BottomSheet>
+      )}
     </div>
   );
 };
