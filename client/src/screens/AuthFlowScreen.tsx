@@ -106,7 +106,7 @@ export const AuthFlowScreen: React.FC = () => {
       const { profileCompleted } = await loginUser(cleanEmail, password);
       showToast(
         profileCompleted
-          ? 'Welcome back! Session restored.'
+          ? 'Welcome back!'
           : 'Signed in! Finish choosing your player name.',
         'green'
       );
