@@ -446,6 +446,8 @@ app.post('/api/rooms', optionalAuth, async (req, res) => {
       pace: ['demo', 'standard'].includes(settings?.pace) ? settings.pace : 'demo',
       mode: ['simulation', 'gps'].includes(settings?.mode) ? settings.mode : 'simulation',
       presetId: typeof settings?.presetId === 'string' ? settings.presetId : 'shivajinagar',
+      teamSize: [2, 4, 6].includes(settings?.teamSize) ? settings.teamSize : 6,
+      includeBots: typeof settings?.includeBots === 'boolean' ? settings.includeBots : true,
     };
 
     if (isMongoConnected) {
@@ -524,8 +526,9 @@ app.post('/api/rooms/join', optionalAuth, async (req, res) => {
     if (room.status === 'in_match') {
       return res.status(409).json({ error: 'Match has already started.' });
     }
-    if ((room.players || []).length >= 6) {
-      return res.status(409).json({ error: 'Room is full (max 6 players).' });
+    const maxPlayers = room.settings?.teamSize || 6;
+    if ((room.players || []).length >= maxPlayers) {
+      return res.status(409).json({ error: `Room is full (max ${maxPlayers} players).` });
     }
 
     if (!room.players.some((p) => p.id === pid)) {
