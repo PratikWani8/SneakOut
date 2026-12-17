@@ -123,58 +123,61 @@ export function createInitialMatchSnapshot(
     wanderAngle: Math.random() * 360,
   });
 
-  // Ensure 1 Seeker and config.hiderCount Hiders total
-  if (resolvedRole === 'hider') {
-    // Spawn 1 bot seeker at center
-    participants.push({
-      id: 'bot_seeker',
-      name: 'Seeker_Bot',
-      role: 'seeker',
-      isBot: true,
-      isHuman: false,
-      lat: center.lat,
-      lng: center.lng,
-      alive: true,
-      cloakedUntil: 0,
-      cloakCooldownUntil: 0,
-      scanCooldownUntil: 0,
-      zoneHealth: 100,
-      outsideZoneSince: null,
-      taggedCount: 0,
-      avatarColor: '#ff4b4b',
-      detectedUntil: Date.now() + 9999999,
-      wanderAngle: Math.random() * 360,
-    });
-  }
+  // Spawn AI bots only if includeBots is not explicitly false
+  if (config.includeBots !== false) {
+    // Ensure 1 Seeker and config.hiderCount Hiders total
+    if (resolvedRole === 'hider') {
+      // Spawn 1 bot seeker at center
+      participants.push({
+        id: 'bot_seeker',
+        name: 'Seeker_Bot',
+        role: 'seeker',
+        isBot: true,
+        isHuman: false,
+        lat: center.lat,
+        lng: center.lng,
+        alive: true,
+        cloakedUntil: 0,
+        cloakCooldownUntil: 0,
+        scanCooldownUntil: 0,
+        zoneHealth: 100,
+        outsideZoneSince: null,
+        taggedCount: 0,
+        avatarColor: '#ff4b4b',
+        detectedUntil: Date.now() + 9999999,
+        wanderAngle: Math.random() * 360,
+      });
+    }
 
-  const hiderBotsNeeded =
-    resolvedRole === 'hider' ? Math.max(1, config.hiderCount - 1) : config.hiderCount;
+    const hiderBotsNeeded =
+      resolvedRole === 'hider' ? Math.max(1, config.hiderCount - 1) : config.hiderCount;
 
-  for (let i = 0; i < hiderBotsNeeded; i++) {
-    const pt = randomPointInCircle(
-      center,
-      initialRadius * 0.25,
-      initialRadius * 0.72
-    );
-    participants.push({
-      id: `bot_hider_${i + 1}`,
-      name: BOT_NAMES[i % BOT_NAMES.length],
-      role: 'hider',
-      isBot: true,
-      isHuman: false,
-      lat: pt.lat,
-      lng: pt.lng,
-      alive: true,
-      cloakedUntil: 0,
-      cloakCooldownUntil: 0,
-      scanCooldownUntil: 0,
-      zoneHealth: 100,
-      outsideZoneSince: null,
-      taggedCount: 0,
-      avatarColor: BOT_COLORS[i % BOT_COLORS.length],
-      detectedUntil: 0,
-      wanderAngle: Math.random() * 360,
-    });
+    for (let i = 0; i < hiderBotsNeeded; i++) {
+      const pt = randomPointInCircle(
+        center,
+        initialRadius * 0.25,
+        initialRadius * 0.72
+      );
+      participants.push({
+        id: `bot_hider_${i + 1}`,
+        name: BOT_NAMES[i % BOT_NAMES.length],
+        role: 'hider',
+        isBot: true,
+        isHuman: false,
+        lat: pt.lat,
+        lng: pt.lng,
+        alive: true,
+        cloakedUntil: 0,
+        cloakCooldownUntil: 0,
+        scanCooldownUntil: 0,
+        zoneHealth: 100,
+        outsideZoneSince: null,
+        taggedCount: 0,
+        avatarColor: BOT_COLORS[i % BOT_COLORS.length],
+        detectedUntil: 0,
+        wanderAngle: Math.random() * 360,
+      });
+    }
   }
 
   return {
@@ -447,10 +450,11 @@ export function stepSimulation(
   }
 
   // Check match end conditions
+  const hasAnyHider = participants.some((p) => p.role === 'hider');
   const aliveHiders = participants.filter((p) => p.role === 'hider' && p.alive);
   const human = participants.find((p) => p.isHuman);
 
-  if (aliveHiders.length === 0) {
+  if (hasAnyHider && aliveHiders.length === 0) {
     return {
       ...prev,
       phase: 'MATCH_COMPLETE',
