@@ -181,11 +181,25 @@ export function attachMatchSockets(io) {
       const safeMode = ['simulation', 'gps'].includes(settings?.mode)
         ? settings.mode
         : room.settings.mode;
+      const safePresetId =
+        typeof settings?.presetId === 'string' && settings.presetId.trim()
+          ? settings.presetId.trim().slice(0, 40)
+          : room.settings.presetId;
+      const safeTeamSize = [2, 4, 6].includes(settings?.teamSize)
+        ? settings.teamSize
+        : room.settings.teamSize || 6;
+      const safeIncludeBots =
+        typeof settings?.includeBots === 'boolean'
+          ? settings.includeBots
+          : room.settings.includeBots ?? true;
       room.settings = {
         ...room.settings,
         arenaSize: safeArena,
         pace: safePace,
         mode: safeMode,
+        presetId: safePresetId,
+        teamSize: safeTeamSize,
+        includeBots: safeIncludeBots,
       };
       await saveRoom(room);
       io.to(`room:${roomId}`).emit('room:update', formatRoomForClient(room));

@@ -88,6 +88,7 @@ export interface MatchConfig {
   pace: MatchPace;
   arenaSize: ArenaSize;
   hiderCount: number;
+  includeBots?: boolean;
   preset: PunePreset;
   botSpeedMultiplier: number;
   roomId?: string;
@@ -168,6 +169,8 @@ export interface RoomState {
     pace: MatchPace;
     mode: GameMode;
     presetId: string;
+    teamSize?: 2 | 4 | 6;
+    includeBots?: boolean;
   };
   status: 'waiting' | 'in_match';
 }
