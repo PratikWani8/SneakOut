@@ -102,6 +102,13 @@ export const api = {
       token
     ),
 
+  deleteAccount: (token: string) =>
+    request<{ ok: boolean; message?: string }>(
+      '/player/account',
+      { method: 'DELETE' },
+      token
+    ),
+
   purchaseShopItem: (token: string, upgradeId: string) =>
     request<{ gems: number; ownedUpgrades: string[] }>(
       '/shop/purchase',
