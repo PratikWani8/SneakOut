@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   LogOut,
   MapPin,
   Shield,
   Smartphone,
+  Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -21,7 +23,7 @@ export const SettingsScreen: React.FC = () => {
     loginUser,
     registerUser,
     logoutUser,
-    reopenOnboarding,
+    deleteAccount,
     showToast,
   } = useGame();
 
@@ -31,6 +33,8 @@ export const SettingsScreen: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   useEffect(() => {
     if (!('geolocation' in navigator)) {
@@ -75,6 +79,22 @@ export const SettingsScreen: React.FC = () => {
       );
     } finally {
       setAuthBusy(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    setDeleteBusy(true);
+    try {
+      await deleteAccount();
+      setDeleteModalOpen(false);
+      navigate('/', { replace: true });
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to delete account.',
+        'red'
+      );
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -235,6 +255,16 @@ export const SettingsScreen: React.FC = () => {
                 <LogOut size={16} />
                 Logout
               </ChunkyButton>
+              <ChunkyButton
+                variant="white"
+                size="sm"
+                fullWidth
+                onClick={() => setDeleteModalOpen(true)}
+                className="!border-[#ffb8b8] !text-[#d92b2b]"
+              >
+                <Trash2 size={15} />
+                Delete Account
+              </ChunkyButton>
             </div>
           ) : (
             <ChunkyButton
@@ -246,17 +276,52 @@ export const SettingsScreen: React.FC = () => {
               Sign In / Create Account
             </ChunkyButton>
           )}
-
-          <ChunkyButton
-            variant="white"
-            size="sm"
-            fullWidth
-            onClick={reopenOnboarding}
-          >
-            Replay Tutorial
-          </ChunkyButton>
         </section>
       </main>
+
+      {/* Delete Account Warning Confirmation Sheet */}
+      <BottomSheet
+        open={deleteModalOpen}
+        onClose={() => !deleteBusy && setDeleteModalOpen(false)}
+        title="Delete Account Forever?"
+      >
+        <div className="space-y-4">
+          <div className="bg-[#ffe8e8] border-2 border-[#ffb8b8] rounded-2xl p-3.5 flex items-start gap-2.5">
+            <AlertTriangle size={20} className="text-[#d92b2b] shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="text-sm font-black text-[#d92b2b]">
+                This action cannot be undone!
+              </div>
+              <p className="text-xs font-bold text-[#7a2323] leading-relaxed">
+                Your account, username, XP, gems, streak, achievements, owned
+                upgrades, and match statistics will be permanently deleted from
+                our database.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <ChunkyButton
+              variant="white"
+              size="md"
+              fullWidth
+              disabled={deleteBusy}
+              onClick={() => setDeleteModalOpen(false)}
+            >
+              Cancel
+            </ChunkyButton>
+            <ChunkyButton
+              variant="red"
+              size="md"
+              fullWidth
+              disabled={deleteBusy}
+              onClick={handleDeleteAccount}
+            >
+              {deleteBusy ? 'Deleting...' : 'Delete Forever'}
+            </ChunkyButton>
+          </div>
+        </div>
+      </BottomSheet>
 
       {/* Account Auth Sheet */}
       <BottomSheet
