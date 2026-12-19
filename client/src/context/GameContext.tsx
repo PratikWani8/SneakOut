@@ -176,6 +176,7 @@ interface GameContextValue {
   loginUser: (email: string, password: string) => Promise<{ profileCompleted: boolean }>;
   registerUser: (email: string, password: string) => Promise<void>;
   logoutUser: () => void;
+  deleteAccount: () => Promise<void>;
   leaderboard: LeaderboardEntry[];
   livePlayersCount: number;
 }
@@ -713,6 +714,24 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({
     showToast('Signed out safely. See you next round!', 'blue');
   }, [state.auth?.token, showToast]);
 
+  const deleteAccount = useCallback(async () => {
+    const token = state.auth?.token;
+    if (!token) {
+      throw new Error('You must be signed in to delete your account.');
+    }
+    await api.deleteAccount(token);
+    socketService.disconnect();
+    setActiveMatchResult(null);
+    setJustCompletedProfileSetup(false);
+    setState((prev) => ({
+      ...DEFAULT_STATE,
+      settings: prev.settings,
+      auth: null,
+    }));
+    setAuthStatus('unauthenticated');
+    showToast('Account permanently deleted.', 'red');
+  }, [state.auth?.token, showToast]);
+
   const levelInfo = useMemo(() => computeLevelFromXp(state.xp), [state.xp]);
   const league = useMemo(
     () => computeLeagueFromWeeklyXp(state.weeklyXp),
@@ -778,6 +797,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({
         loginUser,
         registerUser,
         logoutUser,
+        deleteAccount,
         leaderboard,
         livePlayersCount: liveLeaderboard.length,
       }}
