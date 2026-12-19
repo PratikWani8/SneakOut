@@ -413,6 +413,32 @@ app.patch('/api/player/profile', requireAuth, async (req, res) => {
   }
 });
 
+app.delete('/api/player/account', requireAuth, async (req, res) => {
+  try {
+    const { userId } = req.auth;
+
+    if (isMongoConnected) {
+      const user = await UserModel.findById(userId);
+      if (!user) return res.status(404).json({ error: 'User not found.' });
+      await PlayerStatsModel.deleteMany({ userId: user._id });
+      await UserModel.deleteOne({ _id: user._id });
+      return res.json({ ok: true, message: 'Account permanently deleted.' });
+    }
+
+    const user = memoryStore.users.get(userId);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+    if (user.email) memoryStore.usersByEmail.delete(user.email);
+    if (user.usernameNormalized) {
+      memoryStore.usersByUsername.delete(user.usernameNormalized);
+    }
+    memoryStore.statsByUser.delete(userId);
+    memoryStore.users.delete(userId);
+    return res.json({ ok: true, message: 'Account permanently deleted.' });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 app.get('/api/player/stats', requireAuth, async (req, res) => {
   const { userId } = req.auth;
   if (isMongoConnected) {
