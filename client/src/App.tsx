@@ -12,6 +12,7 @@ import { RoomsScreen } from './screens/RoomsScreen';
 import { RanksScreen } from './screens/RanksScreen';
 import { ShopScreen } from './screens/ShopScreen';
 import { ProfileScreen } from './screens/ProfileScreen';
+import { SettingsScreen } from './screens/SettingsScreen';
 import { MatchScreen } from './screens/MatchScreen';
 import { ResultsScreen } from './screens/ResultsScreen';
 
@@ -70,7 +71,9 @@ const AppShell: React.FC = () => {
   }
 
   const isFullscreenRoute =
-    location.pathname === '/match' || location.pathname === '/results';
+    location.pathname === '/match' ||
+    location.pathname === '/results' ||
+    location.pathname === '/settings';
 
   if (isFullscreenRoute) {
     return (
@@ -79,6 +82,7 @@ const AppShell: React.FC = () => {
         <Routes>
           <Route path="/match" element={<MatchScreen />} />
           <Route path="/results" element={<ResultsScreen />} />
+          <Route path="/settings" element={<SettingsScreen />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </>
