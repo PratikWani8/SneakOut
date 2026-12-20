@@ -9,6 +9,7 @@ import {
   GpsMatchmakingOverlay,
   GpsMatchStartPayload,
 } from '../components/match/GpsMatchmakingOverlay';
+import { RoleRevealOverlay } from '../components/match/RoleRevealOverlay';
 import {
   DoorIcon,
   FlameIcon,
@@ -27,6 +28,7 @@ import {
 } from '../data/gameConfig';
 import { PUNE_PRESETS } from '../data/puneLocations';
 import {
+  ActiveRole,
   ArenaSize,
   GameMode,
   MatchPace,
@@ -53,6 +55,8 @@ export const HomeScreen: React.FC = () => {
   const [liveLocationLabel, setLiveLocationLabel] = useState<string | null>(null);
   const [locationPromptOpen, setLocationPromptOpen] = useState(false);
   const [gpsMatchmakingOpen, setGpsMatchmakingOpen] = useState(false);
+  const [roleRevealOpen, setRoleRevealOpen] = useState(false);
+  const [revealedRole, setRevealedRole] = useState<ActiveRole>('hider');
 
   // Open match configuration sheet when arriving via "Play Again"
   useEffect(() => {
@@ -221,8 +225,19 @@ export const HomeScreen: React.FC = () => {
       setGpsMatchmakingOpen(true);
       return;
     }
+    const wasRandom = activeMatchConfig.role === 'random';
+    const resolvedSimRole: ActiveRole =
+      activeMatchConfig.role === 'seeker'
+        ? 'seeker'
+        : activeMatchConfig.role === 'hider'
+          ? 'hider'
+          : Math.random() < 0.5
+            ? 'hider'
+            : 'seeker';
+
     setActiveMatchConfig((prev) => ({
       ...prev,
+      role: resolvedSimRole,
       gpsSafetyConfirmed: undefined,
       roomId: undefined,
       roomCode: undefined,
@@ -230,18 +245,33 @@ export const HomeScreen: React.FC = () => {
       roomMembers: undefined,
     }));
     setConfigOpen(false);
-    navigate('/match');
+    if (wasRandom) {
+      setRevealedRole(resolvedSimRole);
+      setRoleRevealOpen(true);
+    } else {
+      navigate('/match');
+    }
   };
 
   const handleGpsMatchReady = useCallback(
     (payload: GpsMatchStartPayload | null) => {
       setGpsMatchmakingOpen(false);
       const playerId = state.auth?.id || state.guestId;
+      const wasRandom = activeMatchConfig.role === 'random';
+
       if (payload) {
-        const assignedRole = payload.roles[playerId] || activeMatchConfig.role;
+        const assignedRaw = payload.roles[playerId] || activeMatchConfig.role;
+        const resolvedRole: ActiveRole =
+          assignedRaw === 'seeker'
+            ? 'seeker'
+            : assignedRaw === 'hider'
+              ? 'hider'
+              : Math.random() < 0.5
+                ? 'hider'
+                : 'seeker';
         setActiveMatchConfig((prev) => ({
           ...prev,
-          role: assignedRole,
+          role: resolvedRole,
           gpsSafetyConfirmed: true,
           roomId: payload.roomId,
           roomCode: payload.roomCode,
@@ -254,6 +284,18 @@ export const HomeScreen: React.FC = () => {
             : 'Starting Real GPS match!',
           'green'
         );
+        if (wasRandom) {
+          setRevealedRole(resolvedRole);
+          setRoleRevealOpen(true);
+          return;
+        }
+      } else if (wasRandom) {
+        const resolvedRole: ActiveRole =
+          Math.random() < 0.5 ? 'hider' : 'seeker';
+        setActiveMatchConfig((prev) => ({ ...prev, role: resolvedRole }));
+        setRevealedRole(resolvedRole);
+        setRoleRevealOpen(true);
+        return;
       }
       navigate('/match');
     },
@@ -266,6 +308,11 @@ export const HomeScreen: React.FC = () => {
       navigate,
     ]
   );
+
+  const handleRoleRevealComplete = useCallback(() => {
+    setRoleRevealOpen(false);
+    navigate('/match');
+  }, [navigate]);
 
   const leagueTarget = LEAGUE_THRESHOLDS[league].promoteAt;
 
@@ -1004,7 +1051,7 @@ export const HomeScreen: React.FC = () => {
           </div>
         )}
       </AnimatePresence>
-      {/* Real GPS 15s Matchmaking Overlay */}
+      {/* Real GPS 30s Matchmaking Overlay */}
       <GpsMatchmakingOverlay
         open={gpsMatchmakingOpen}
         playerId={state.auth?.id || state.guestId}
@@ -1015,6 +1062,13 @@ export const HomeScreen: React.FC = () => {
           showToast('Matchmaking cancelled.', 'blue');
         }}
         onMatchReady={handleGpsMatchReady}
+      />
+
+      {/* Suspenseful Among Us-style Role Reveal Overlay for Random mode */}
+      <RoleRevealOverlay
+        open={roleRevealOpen}
+        role={revealedRole}
+        onComplete={handleRoleRevealComplete}
       />
     </div>
   );

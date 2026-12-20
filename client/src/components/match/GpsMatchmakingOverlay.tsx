@@ -7,7 +7,7 @@ import { GhostIcon } from '../icons/GameIcons';
 import { socketService } from '../../services/socket';
 import { ActiveRole, MatchConfig, PlayerRole } from '../../types/game';
 
-const MATCHMAKING_SECONDS = 15;
+const MATCHMAKING_SECONDS = 30;
 
 export interface MatchmakingPlayer {
   id: string;
