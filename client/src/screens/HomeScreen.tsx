@@ -6,6 +6,10 @@ import { Peeko } from '../components/Peeko';
 import { ChunkyButton } from '../components/ui/ChunkyButton';
 import { BottomSheet } from '../components/ui/BottomSheet';
 import {
+  GpsMatchmakingOverlay,
+  GpsMatchStartPayload,
+} from '../components/match/GpsMatchmakingOverlay';
+import {
   DoorIcon,
   FlameIcon,
   GemIcon,
@@ -48,6 +52,7 @@ export const HomeScreen: React.FC = () => {
   const [locating, setLocating] = useState(false);
   const [liveLocationLabel, setLiveLocationLabel] = useState<string | null>(null);
   const [locationPromptOpen, setLocationPromptOpen] = useState(false);
+  const [gpsMatchmakingOpen, setGpsMatchmakingOpen] = useState(false);
 
   // Open match configuration sheet when arriving via "Play Again"
   useEffect(() => {
@@ -183,16 +188,64 @@ export const HomeScreen: React.FC = () => {
       showToast('Please confirm the outdoor safety check first.', 'orange');
       return;
     }
+    if (activeMatchConfig.mode === 'gps') {
+      setActiveMatchConfig((prev) => ({
+        ...prev,
+        gpsSafetyConfirmed: gpsSafetyChecked,
+        roomId: undefined,
+        roomCode: undefined,
+        roomMatchId: undefined,
+        roomMembers: undefined,
+      }));
+      setConfigOpen(false);
+      setGpsMatchmakingOpen(true);
+      return;
+    }
     setActiveMatchConfig((prev) => ({
       ...prev,
-      gpsSafetyConfirmed:
-        prev.mode === 'gps' ? gpsSafetyChecked : undefined,
+      gpsSafetyConfirmed: undefined,
       roomId: undefined,
       roomCode: undefined,
+      roomMatchId: undefined,
+      roomMembers: undefined,
     }));
     setConfigOpen(false);
     navigate('/match');
   };
+
+  const handleGpsMatchReady = useCallback(
+    (payload: GpsMatchStartPayload | null) => {
+      setGpsMatchmakingOpen(false);
+      const playerId = state.auth?.id || state.guestId;
+      if (payload) {
+        const assignedRole = payload.roles[playerId] || activeMatchConfig.role;
+        setActiveMatchConfig((prev) => ({
+          ...prev,
+          role: assignedRole,
+          gpsSafetyConfirmed: true,
+          roomId: payload.roomId,
+          roomCode: payload.roomCode,
+          roomMatchId: payload.matchId,
+          roomMembers: payload.members,
+        }));
+        showToast(
+          payload.members.length > 1
+            ? `Match found with ${payload.members.length} players!`
+            : 'Starting Real GPS match!',
+          'green'
+        );
+      }
+      navigate('/match');
+    },
+    [
+      state.auth?.id,
+      state.guestId,
+      activeMatchConfig.role,
+      setActiveMatchConfig,
+      showToast,
+      navigate,
+    ]
+  );
 
   const leagueTarget = LEAGUE_THRESHOLDS[league].promoteAt;
 
@@ -916,6 +969,18 @@ export const HomeScreen: React.FC = () => {
           </div>
         )}
       </AnimatePresence>
+      {/* Real GPS 15s Matchmaking Overlay */}
+      <GpsMatchmakingOverlay
+        open={gpsMatchmakingOpen}
+        playerId={state.auth?.id || state.guestId}
+        username={state.username}
+        config={activeMatchConfig}
+        onCancel={() => {
+          setGpsMatchmakingOpen(false);
+          showToast('Matchmaking cancelled.', 'blue');
+        }}
+        onMatchReady={handleGpsMatchReady}
+      />
     </div>
   );
 };
