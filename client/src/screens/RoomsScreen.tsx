@@ -1,15 +1,23 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Copy, Share2, Crown, Check, LogOut, SlidersHorizontal } from 'lucide-react';
 import { Peeko } from '../components/Peeko';
 import { ChunkyButton } from '../components/ui/ChunkyButton';
 import { BottomSheet } from '../components/ui/BottomSheet';
+import { RoleRevealOverlay } from '../components/match/RoleRevealOverlay';
 import { DoorIcon, GhostIcon, RadarIcon } from '../components/icons/GameIcons';
 import { useGame } from '../context/GameContext';
 import { api } from '../services/api';
 import { socketService } from '../services/socket';
 import { PUNE_PRESETS } from '../data/puneLocations';
-import { ArenaSize, GameMode, MatchPace, PlayerRole, RoomState } from '../types/game';
+import {
+  ActiveRole,
+  ArenaSize,
+  GameMode,
+  MatchPace,
+  PlayerRole,
+  RoomState,
+} from '../types/game';
 
 export const RoomsScreen: React.FC = () => {
   const navigate = useNavigate();
@@ -19,6 +27,13 @@ export const RoomsScreen: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [socketConnected, setSocketConnected] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
+  const [roleRevealOpen, setRoleRevealOpen] = useState(false);
+  const [revealedRole, setRevealedRole] = useState<ActiveRole>('hider');
+
+  const handleRoleRevealComplete = useCallback(() => {
+    setRoleRevealOpen(false);
+    navigate('/match');
+  }, [navigate]);
 
   const playerId = state.auth?.id || state.guestId;
 
@@ -72,8 +87,18 @@ export const RoomsScreen: React.FC = () => {
         roomMatchId: payload.matchId,
         roomMembers,
       }));
-      showToast('Room match starting!', 'green');
-      navigate('/match');
+      const wasRandom =
+        (room?.members.find((m) => m.id === playerId)?.role ?? 'random') ===
+        'random';
+      const resolvedRole: ActiveRole =
+        assignedRole === 'seeker' ? 'seeker' : 'hider';
+      if (wasRandom) {
+        setRevealedRole(resolvedRole);
+        setRoleRevealOpen(true);
+      } else {
+        showToast('Room match starting!', 'green');
+        navigate('/match');
+      }
     };
     const onRoomError = (err: { message: string }) => {
       showToast(err.message || 'Room action failed', 'red');
@@ -844,6 +869,13 @@ export const RoomsScreen: React.FC = () => {
           </div>
         </BottomSheet>
       )}
+
+      {/* Suspenseful Among Us-style Role Reveal Overlay for Random role */}
+      <RoleRevealOverlay
+        open={roleRevealOpen}
+        role={revealedRole}
+        onComplete={handleRoleRevealComplete}
+      />
     </div>
   );
 };
