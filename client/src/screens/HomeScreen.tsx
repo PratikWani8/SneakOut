@@ -6,6 +6,10 @@ import { Peeko } from '../components/Peeko';
 import { ChunkyButton } from '../components/ui/ChunkyButton';
 import { BottomSheet } from '../components/ui/BottomSheet';
 import {
+  GpsMatchmakingOverlay,
+  GpsMatchStartPayload,
+} from '../components/match/GpsMatchmakingOverlay';
+import {
   DoorIcon,
   FlameIcon,
   GemIcon,
@@ -48,6 +52,7 @@ export const HomeScreen: React.FC = () => {
   const [locating, setLocating] = useState(false);
   const [liveLocationLabel, setLiveLocationLabel] = useState<string | null>(null);
   const [locationPromptOpen, setLocationPromptOpen] = useState(false);
+  const [gpsMatchmakingOpen, setGpsMatchmakingOpen] = useState(false);
 
   // Open match configuration sheet when arriving via "Play Again"
   useEffect(() => {
@@ -63,6 +68,20 @@ export const HomeScreen: React.FC = () => {
       if (!('geolocation' in navigator)) {
         if (!silent) {
           showToast('Geolocation is not supported on this device.', 'orange');
+        }
+        return;
+      }
+
+      if (
+        !window.isSecureContext &&
+        window.location.hostname !== 'localhost' &&
+        window.location.hostname !== '127.0.0.1'
+      ) {
+        if (!silent) {
+          showToast(
+            'Mobile browsers require HTTPS for GPS location permission.',
+            'orange'
+          );
         }
         return;
       }
@@ -149,6 +168,8 @@ export const HomeScreen: React.FC = () => {
             fetchRealLocation(true);
           } else if (res.state === 'prompt' && !dismissed) {
             setLocationPromptOpen(true);
+          } else if (res.state === 'denied' && !dismissed) {
+            setLocationPromptOpen(true);
           }
         })
         .catch(() => {
@@ -183,16 +204,68 @@ export const HomeScreen: React.FC = () => {
       showToast('Please confirm the outdoor safety check first.', 'orange');
       return;
     }
+    if (activeMatchConfig.mode === 'gps') {
+      // Trigger the phone/browser native location prompt directly inside the tap gesture
+      if ('geolocation' in navigator && !liveLocationLabel) {
+        fetchRealLocation(false);
+      }
+      setActiveMatchConfig((prev) => ({
+        ...prev,
+        gpsSafetyConfirmed: gpsSafetyChecked,
+        roomId: undefined,
+        roomCode: undefined,
+        roomMatchId: undefined,
+        roomMembers: undefined,
+      }));
+      setConfigOpen(false);
+      setGpsMatchmakingOpen(true);
+      return;
+    }
     setActiveMatchConfig((prev) => ({
       ...prev,
-      gpsSafetyConfirmed:
-        prev.mode === 'gps' ? gpsSafetyChecked : undefined,
+      gpsSafetyConfirmed: undefined,
       roomId: undefined,
       roomCode: undefined,
+      roomMatchId: undefined,
+      roomMembers: undefined,
     }));
     setConfigOpen(false);
     navigate('/match');
   };
+
+  const handleGpsMatchReady = useCallback(
+    (payload: GpsMatchStartPayload | null) => {
+      setGpsMatchmakingOpen(false);
+      const playerId = state.auth?.id || state.guestId;
+      if (payload) {
+        const assignedRole = payload.roles[playerId] || activeMatchConfig.role;
+        setActiveMatchConfig((prev) => ({
+          ...prev,
+          role: assignedRole,
+          gpsSafetyConfirmed: true,
+          roomId: payload.roomId,
+          roomCode: payload.roomCode,
+          roomMatchId: payload.matchId,
+          roomMembers: payload.members,
+        }));
+        showToast(
+          payload.members.length > 1
+            ? `Match found with ${payload.members.length} players!`
+            : 'Starting Real GPS match!',
+          'green'
+        );
+      }
+      navigate('/match');
+    },
+    [
+      state.auth?.id,
+      state.guestId,
+      activeMatchConfig.role,
+      setActiveMatchConfig,
+      showToast,
+      navigate,
+    ]
+  );
 
   const leagueTarget = LEAGUE_THRESHOLDS[league].promoteAt;
 
@@ -775,12 +848,27 @@ export const HomeScreen: React.FC = () => {
               </p>
             </div>
           ) : (
-            <div className="bg-[#ddf4ff]/60 border-2 border-[#9ee0ff] rounded-2xl p-3 flex items-start gap-2">
-              <MapPin size={16} className="text-[#1899d6] shrink-0 mt-0.5" />
-              <div className="text-xs font-extrabold text-[#1899d6]">
-                Outdoor GPS mode automatically centers the safe zone on your
-                current GPS location.
+            <div className="bg-[#ddf4ff]/60 border-2 border-[#9ee0ff] rounded-2xl p-3 space-y-2">
+              <div className="flex items-start gap-2">
+                <MapPin size={16} className="text-[#1899d6] shrink-0 mt-0.5" />
+                <div className="text-xs font-extrabold text-[#1899d6]">
+                  {liveLocationLabel
+                    ? `GPS Ready: ${liveLocationLabel}`
+                    : 'Outdoor GPS mode centers the safe zone on your current location.'}
+                </div>
               </div>
+              {!liveLocationLabel && (
+                <ChunkyButton
+                  type="button"
+                  variant="blue"
+                  size="sm"
+                  fullWidth
+                  onClick={() => fetchRealLocation(false)}
+                >
+                  <LocateFixed size={14} />
+                  {locating ? 'Requesting Location…' : 'Allow Location Access'}
+                </ChunkyButton>
+              )}
             </div>
           )}
 
@@ -916,6 +1004,18 @@ export const HomeScreen: React.FC = () => {
           </div>
         )}
       </AnimatePresence>
+      {/* Real GPS 15s Matchmaking Overlay */}
+      <GpsMatchmakingOverlay
+        open={gpsMatchmakingOpen}
+        playerId={state.auth?.id || state.guestId}
+        username={state.username}
+        config={activeMatchConfig}
+        onCancel={() => {
+          setGpsMatchmakingOpen(false);
+          showToast('Matchmaking cancelled.', 'blue');
+        }}
+        onMatchReady={handleGpsMatchReady}
+      />
     </div>
   );
 };

@@ -35,6 +35,133 @@ function isValidCoordinate(lat, lng) {
 // Active authoritative match states in memory for fast validation
 const activeLiveMatches = new Map();
 
+// Active 30-second Real GPS matchmaking lobbies
+const GPS_MATCHMAKING_SEC = 30;
+const GPS_AVATAR_COLORS = ['#58cc02', '#1cb0f6', '#ff9600', '#ce82ff', '#ffc800', '#ff4b4b'];
+const openGpsLobbyByKey = new Map(); // arenaSize -> lobby
+const gpsLobbyById = new Map(); // lobbyId -> lobby
+
+function emitMatchmakingUpdate(io, lobby) {
+  const remainingSec = Math.max(
+    0,
+    Math.ceil((lobby.countdownEndAt - Date.now()) / 1000)
+  );
+  io.to(`room:${lobby.roomId}`).emit('matchmaking:update', {
+    lobbyId: lobby.id,
+    roomId: lobby.roomId,
+    roomCode: lobby.roomCode,
+    remainingSec,
+    totalSec: GPS_MATCHMAKING_SEC,
+    players: lobby.players.map((p) => ({
+      id: p.id,
+      username: p.username,
+      avatarColor: p.avatarColor,
+      role: p.role,
+    })),
+    settings: lobby.settings,
+  });
+}
+
+function finalizeGpsLobby(io, lobby) {
+  if (lobby.status !== 'waiting') return;
+  lobby.status = 'starting';
+  if (lobby.tickTimer) {
+    clearInterval(lobby.tickTimer);
+    lobby.tickTimer = null;
+  }
+  if (lobby.startTimer) {
+    clearTimeout(lobby.startTimer);
+    lobby.startTimer = null;
+  }
+  if (openGpsLobbyByKey.get(lobby.key)?.id === lobby.id) {
+    openGpsLobbyByKey.delete(lobby.key);
+  }
+  gpsLobbyById.delete(lobby.id);
+
+  if (lobby.players.length === 0) return;
+
+  // Authoritative role assignment (1 seeker, rest hiders)
+  const roles = {};
+  let seekerAssigned = false;
+  for (const p of lobby.players) {
+    if (p.role === 'seeker' && !seekerAssigned) {
+      roles[p.id] = 'seeker';
+      seekerAssigned = true;
+    } else if (p.role === 'hider') {
+      roles[p.id] = 'hider';
+    }
+  }
+  for (const p of lobby.players) {
+    if (!roles[p.id]) {
+      if (!seekerAssigned) {
+        roles[p.id] = 'seeker';
+        seekerAssigned = true;
+      } else {
+        roles[p.id] = 'hider';
+      }
+    }
+  }
+  if (!seekerAssigned && lobby.players.length > 0) {
+    roles[lobby.players[0].id] = 'seeker';
+  }
+
+  const now = Date.now();
+  const matchId = `gps_match_${now}_${Math.random().toString(36).slice(2, 6)}`;
+  const liveState = {
+    matchId,
+    roomId: lobby.roomId,
+    hostId: lobby.players[0].id,
+    phase: 'HIDER_SCATTER',
+    zoneRadius: lobby.settings.arenaSize || 300,
+    status: 'active',
+    roles,
+    positions: new Map(),
+  };
+  for (const p of lobby.players) {
+    liveState.positions.set(p.id, {
+      lat: 18.5204,
+      lng: 73.8567,
+      alive: true,
+      cloakedUntil: 0,
+      cloakCooldownUntil: 0,
+      scanCooldownUntil: 0,
+      lastMovedAt: now,
+      hasInitialFix: false,
+    });
+  }
+  activeLiveMatches.set(matchId, liveState);
+
+  io.to(`room:${lobby.roomId}`).emit('match:start', {
+    matchId,
+    roomId: lobby.roomId,
+    roomCode: lobby.roomCode,
+    settings: lobby.settings,
+    roles,
+    members: lobby.players.map((p) => ({
+      id: p.id,
+      username: p.username,
+      avatarColor: p.avatarColor,
+      role: roles[p.id] || 'hider',
+    })),
+  });
+}
+
+function removePlayerFromGpsLobby(io, lobbyId, playerId) {
+  const lobby = gpsLobbyById.get(lobbyId);
+  if (!lobby || lobby.status !== 'waiting') return;
+  lobby.players = lobby.players.filter((p) => p.id !== playerId);
+  if (lobby.players.length === 0) {
+    if (lobby.tickTimer) clearInterval(lobby.tickTimer);
+    if (lobby.startTimer) clearTimeout(lobby.startTimer);
+    if (openGpsLobbyByKey.get(lobby.key)?.id === lobby.id) {
+      openGpsLobbyByKey.delete(lobby.key);
+    }
+    gpsLobbyById.delete(lobby.id);
+    return;
+  }
+  emitMatchmakingUpdate(io, lobby);
+}
+
 function formatRoomForClient(doc) {
   return {
     roomId: String(doc._id || doc.roomId),
@@ -457,6 +584,110 @@ export function attachMatchSockets(io) {
       if (!m || m.roomId !== roomId || m.hostId !== socket.data.playerId) return;
       m.status = 'completed';
       io.to(`room:${roomId}`).emit('match:end', { matchId, winner });
+    });
+
+    // ================= REAL GPS 15s MATCHMAKING =================
+    socket.on(
+      'matchmaking:join',
+      ({ playerId, username, role, arenaSize, pace, presetId, includeBots, hiderCount }) => {
+        if (typeof playerId !== 'string' || !playerId.trim()) return;
+        const pid = playerId.trim();
+        const cleanName =
+          typeof username === 'string' && username.trim()
+            ? username.trim().slice(0, 24)
+            : 'Explorer';
+        const safeRole = ['hider', 'seeker', 'random'].includes(role)
+          ? role
+          : 'random';
+        const safeArena = [300, 500, 800].includes(arenaSize) ? arenaSize : 300;
+        const safePace = ['demo', 'standard'].includes(pace) ? pace : 'demo';
+        const safePresetId =
+          typeof presetId === 'string' && presetId.trim()
+            ? presetId.trim().slice(0, 40)
+            : 'shivajinagar';
+        const safeIncludeBots =
+          typeof includeBots === 'boolean' ? includeBots : true;
+        const safeTeamSize = Math.min(6, Math.max(2, (Number(hiderCount) || 3) + 1));
+
+        // Leave any previous waiting matchmaking lobby
+        if (socket.data.gpsLobbyId) {
+          removePlayerFromGpsLobby(io, socket.data.gpsLobbyId, pid);
+          socket.data.gpsLobbyId = null;
+        }
+
+        const key = String(safeArena);
+        let lobby = openGpsLobbyByKey.get(key);
+        const now = Date.now();
+
+        if (!lobby || lobby.status !== 'waiting' || lobby.players.length >= 6 || lobby.countdownEndAt <= now) {
+          const lobbyId = `gps_mm_${now}_${Math.random().toString(36).slice(2, 6)}`;
+          const roomCode = `GP${Math.floor(1000 + Math.random() * 9000)}`;
+          lobby = {
+            id: lobbyId,
+            key,
+            roomId: lobbyId,
+            roomCode,
+            status: 'waiting',
+            countdownEndAt: now + GPS_MATCHMAKING_SEC * 1000,
+            players: [],
+            settings: {
+              arenaSize: safeArena,
+              pace: safePace,
+              mode: 'gps',
+              presetId: safePresetId,
+              teamSize: safeTeamSize,
+              includeBots: safeIncludeBots,
+            },
+            tickTimer: null,
+            startTimer: null,
+          };
+
+          lobby.tickTimer = setInterval(() => {
+            if (lobby.status !== 'waiting') return;
+            emitMatchmakingUpdate(io, lobby);
+          }, 1000);
+
+          lobby.startTimer = setTimeout(() => {
+            finalizeGpsLobby(io, lobby);
+          }, GPS_MATCHMAKING_SEC * 1000);
+
+          openGpsLobbyByKey.set(key, lobby);
+          gpsLobbyById.set(lobbyId, lobby);
+        }
+
+        if (!lobby.players.some((p) => p.id === pid)) {
+          lobby.players.push({
+            id: pid,
+            username: cleanName,
+            role: safeRole,
+            avatarColor: GPS_AVATAR_COLORS[lobby.players.length % GPS_AVATAR_COLORS.length],
+          });
+        }
+
+        socket.join(`room:${lobby.roomId}`);
+        socket.data.roomId = lobby.roomId;
+        socket.data.playerId = pid;
+        socket.data.gpsLobbyId = lobby.id;
+
+        emitMatchmakingUpdate(io, lobby);
+      }
+    );
+
+    socket.on('matchmaking:leave', ({ lobbyId, playerId }) => {
+      const targetLobbyId = lobbyId || socket.data.gpsLobbyId;
+      const pid = playerId || socket.data.playerId;
+      if (!targetLobbyId || !pid) return;
+      removePlayerFromGpsLobby(io, targetLobbyId, pid);
+      socket.leave(`room:${targetLobbyId}`);
+      if (socket.data.gpsLobbyId === targetLobbyId) {
+        socket.data.gpsLobbyId = null;
+      }
+    });
+
+    socket.on('disconnect', () => {
+      if (socket.data.gpsLobbyId && socket.data.playerId) {
+        removePlayerFromGpsLobby(io, socket.data.gpsLobbyId, socket.data.playerId);
+      }
     });
   });
 }
