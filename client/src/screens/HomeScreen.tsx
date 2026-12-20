@@ -72,6 +72,20 @@ export const HomeScreen: React.FC = () => {
         return;
       }
 
+      if (
+        !window.isSecureContext &&
+        window.location.hostname !== 'localhost' &&
+        window.location.hostname !== '127.0.0.1'
+      ) {
+        if (!silent) {
+          showToast(
+            'Mobile browsers require HTTPS for GPS location permission.',
+            'orange'
+          );
+        }
+        return;
+      }
+
       setLocating(true);
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
@@ -154,6 +168,8 @@ export const HomeScreen: React.FC = () => {
             fetchRealLocation(true);
           } else if (res.state === 'prompt' && !dismissed) {
             setLocationPromptOpen(true);
+          } else if (res.state === 'denied' && !dismissed) {
+            setLocationPromptOpen(true);
           }
         })
         .catch(() => {
@@ -189,6 +205,10 @@ export const HomeScreen: React.FC = () => {
       return;
     }
     if (activeMatchConfig.mode === 'gps') {
+      // Trigger the phone/browser native location prompt directly inside the tap gesture
+      if ('geolocation' in navigator && !liveLocationLabel) {
+        fetchRealLocation(false);
+      }
       setActiveMatchConfig((prev) => ({
         ...prev,
         gpsSafetyConfirmed: gpsSafetyChecked,
@@ -828,12 +848,27 @@ export const HomeScreen: React.FC = () => {
               </p>
             </div>
           ) : (
-            <div className="bg-[#ddf4ff]/60 border-2 border-[#9ee0ff] rounded-2xl p-3 flex items-start gap-2">
-              <MapPin size={16} className="text-[#1899d6] shrink-0 mt-0.5" />
-              <div className="text-xs font-extrabold text-[#1899d6]">
-                Outdoor GPS mode automatically centers the safe zone on your
-                current GPS location.
+            <div className="bg-[#ddf4ff]/60 border-2 border-[#9ee0ff] rounded-2xl p-3 space-y-2">
+              <div className="flex items-start gap-2">
+                <MapPin size={16} className="text-[#1899d6] shrink-0 mt-0.5" />
+                <div className="text-xs font-extrabold text-[#1899d6]">
+                  {liveLocationLabel
+                    ? `GPS Ready: ${liveLocationLabel}`
+                    : 'Outdoor GPS mode centers the safe zone on your current location.'}
+                </div>
               </div>
+              {!liveLocationLabel && (
+                <ChunkyButton
+                  type="button"
+                  variant="blue"
+                  size="sm"
+                  fullWidth
+                  onClick={() => fetchRealLocation(false)}
+                >
+                  <LocateFixed size={14} />
+                  {locating ? 'Requesting Location…' : 'Allow Location Access'}
+                </ChunkyButton>
+              )}
             </div>
           )}
 
