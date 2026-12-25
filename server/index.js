@@ -805,15 +805,18 @@ app.post('/api/shop/purchase', requireAuth, async (req, res) => {
 app.get('/api/leaderboard', async (_req, res) => {
   try {
     if (isMongoConnected) {
-      const users = await UserModel.find()
+      const users = await UserModel.find({
+        username: { $exists: true, $ne: '' },
+      })
         .sort({ xp: -1 })
-        .limit(25)
+        .limit(50)
         .select('username xp level');
       return res.json({ leaderboard: users });
     }
     const users = Array.from(memoryStore.users.values())
+      .filter((u) => typeof u.username === 'string' && u.username.trim().length > 0)
       .sort((a, b) => b.xp - a.xp)
-      .slice(0, 25)
+      .slice(0, 50)
       .map((u) => ({ id: u.id, username: u.username, xp: u.xp, level: u.level }));
     return res.json({ leaderboard: users });
   } catch (err) {
