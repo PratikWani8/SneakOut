@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowUp, ArrowDown } from 'lucide-react';
 import { ChunkyButton } from '../components/ui/ChunkyButton';
 import { GhostIcon, TrophyIcon } from '../components/icons/GameIcons';
+import { Peeko } from '../components/Peeko';
 import { useGame } from '../context/GameContext';
 import { LEAGUE_THRESHOLDS, LEAGUE_TIERS } from '../data/gameConfig';
 import { LeagueTier } from '../types/game';
@@ -166,68 +167,80 @@ export const RanksScreen: React.FC = () => {
           </div>
 
           <div className="divide-y divide-[#f0f0f0]">
-            {leagueEntries.map((entry, idx) => {
-              const rank = idx + 1;
-              const isPromote = rank <= 3 && selectedLeague !== 'Diamond';
-              const isDemote =
-                selectedLeague !== 'Bronze' &&
-                rank > Math.max(3, leagueEntries.length - 2);
+            {leagueEntries.length === 0 ? (
+              <div className="px-4 py-8 text-center flex flex-col items-center gap-2">
+                <Peeko expression="shrugging" size={88} />
+                <div className="text-sm font-black text-[#4b4b4b]">
+                  No players in {selectedLeague} League yet
+                </div>
+                <p className="text-xs font-bold text-[#afafaf] max-w-[230px]">
+                  Play matches to earn XP and be the first to claim this tier!
+                </p>
+              </div>
+            ) : (
+              leagueEntries.map((entry, idx) => {
+                const rank = idx + 1;
+                const isPromote = rank <= 3 && selectedLeague !== 'Diamond';
+                const isDemote =
+                  selectedLeague !== 'Bronze' &&
+                  rank > Math.max(3, leagueEntries.length - 2);
 
-              return (
-                <div
-                  key={entry.id}
-                  className={[
-                    'flex items-center justify-between px-4 py-3',
-                    entry.isCurrentUser ? 'bg-[#ddf4ff]/65' : 'bg-white',
-                  ].join(' ')}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      className={[
-                        'w-6 text-center text-sm font-black',
-                        isPromote
-                          ? 'text-[#58a700]'
-                          : isDemote
-                            ? 'text-[#ff4b4b]'
-                            : 'text-[#afafaf]',
-                      ].join(' ')}
-                    >
-                      {rank}
-                    </span>
-                    <div
-                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: `${entry.avatarColor}22` }}
-                    >
-                      <GhostIcon size={20} color={entry.avatarColor} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-sm font-black text-[#4b4b4b] truncate">
-                          {entry.username}
-                        </span>
-                        {entry.isCurrentUser && (
-                          <span className="text-[10px] font-black bg-[#58cc02] text-white px-1.5 py-0.5 rounded-full uppercase">
-                            You
+                return (
+                  <div
+                    key={entry.id}
+                    className={[
+                      'flex items-center justify-between px-4 py-3',
+                      entry.isCurrentUser ? 'bg-[#ddf4ff]/65' : 'bg-white',
+                    ].join(' ')}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={[
+                          'w-6 text-center text-sm font-black',
+                          isPromote
+                            ? 'text-[#58a700]'
+                            : isDemote
+                              ? 'text-[#ff4b4b]'
+                              : 'text-[#afafaf]',
+                        ].join(' ')}
+                      >
+                        {rank}
+                      </span>
+                      <div
+                        className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: `${entry.avatarColor}22` }}
+                      >
+                        <GhostIcon size={20} color={entry.avatarColor} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-black text-[#4b4b4b] truncate">
+                            {entry.username}
                           </span>
-                        )}
+                          {entry.isCurrentUser && (
+                            <span className="text-[10px] font-black bg-[#58cc02] text-white px-1.5 py-0.5 rounded-full uppercase">
+                              You
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-sm font-black text-[#4b4b4b]">
-                      {entry.weeklyXp} XP
-                    </span>
-                    {isPromote && (
-                      <ArrowUp size={15} className="text-[#58cc02]" />
-                    )}
-                    {isDemote && (
-                      <ArrowDown size={15} className="text-[#ff4b4b]" />
-                    )}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-sm font-black text-[#4b4b4b]">
+                        {entry.weeklyXp} XP
+                      </span>
+                      {isPromote && (
+                        <ArrowUp size={15} className="text-[#58cc02]" />
+                      )}
+                      {isDemote && (
+                        <ArrowDown size={15} className="text-[#ff4b4b]" />
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </section>
 
