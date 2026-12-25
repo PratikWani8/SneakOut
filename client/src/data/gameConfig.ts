@@ -1,7 +1,6 @@
 import {
   AchievementDef,
   ArenaSize,
-  LeaderboardEntry,
   LeagueTier,
   ShopItem,
 } from '../types/game';
@@ -158,33 +157,6 @@ export const LEAGUE_THRESHOLDS: Record<LeagueTier, { minXp: number; promoteAt: n
   Gold: { minXp: 750, promoteAt: 1400, demoteBelow: 650, color: '#ffc800' },
   Diamond: { minXp: 1400, promoteAt: 99999, demoteBelow: 1200, color: '#1cb0f6' },
 };
-
-export const SEEDED_LEADERBOARD: LeaderboardEntry[] = [
-  { id: 'seed-1', username: 'Aarav_FC', weeklyXp: 460, league: 'Bronze', avatarColor: '#58cc02', isDemoSeed: true },
-  { id: 'seed-2', username: 'MiraKP', weeklyXp: 395, league: 'Bronze', avatarColor: '#1cb0f6', isDemoSeed: true },
-  { id: 'seed-3', username: 'RohanDeccan', weeklyXp: 340, league: 'Bronze', avatarColor: '#ce82ff', isDemoSeed: true },
-  { id: 'seed-4', username: 'TanviBaner', weeklyXp: 280, league: 'Bronze', avatarColor: '#ff9600', isDemoSeed: true },
-  { id: 'seed-5', username: 'KabirAundh', weeklyXp: 215, league: 'Bronze', avatarColor: '#ffc800', isDemoSeed: true },
-  { id: 'seed-6', username: 'SanaKothrud', weeklyXp: 155, league: 'Bronze', avatarColor: '#ff4b4b', isDemoSeed: true },
-  { id: 'seed-7', username: 'VikramPashan', weeklyXp: 90, league: 'Bronze', avatarColor: '#58a700', isDemoSeed: true },
-  { id: 'seed-8', username: 'NehaJM', weeklyXp: 55, league: 'Bronze', avatarColor: '#1899d6', isDemoSeed: true },
-
-  // Silver
-  { id: 'seed-s1', username: 'DevKalyani', weeklyXp: 820, league: 'Silver', avatarColor: '#1cb0f6', isDemoSeed: true },
-  { id: 'seed-s2', username: 'AnanyaViman', weeklyXp: 710, league: 'Silver', avatarColor: '#ce82ff', isDemoSeed: true },
-  { id: 'seed-s3', username: 'SiddharthP', weeklyXp: 590, league: 'Silver', avatarColor: '#58cc02', isDemoSeed: true },
-  { id: 'seed-s4', username: 'PoojaPune', weeklyXp: 440, league: 'Silver', avatarColor: '#ff9600', isDemoSeed: true },
-
-  // Gold
-  { id: 'seed-g1', username: 'KaranRunner', weeklyXp: 1490, league: 'Gold', avatarColor: '#ffc800', isDemoSeed: true },
-  { id: 'seed-g2', username: 'IshaSeeker', weeklyXp: 1210, league: 'Gold', avatarColor: '#ce82ff', isDemoSeed: true },
-  { id: 'seed-g3', username: 'OmkarGo', weeklyXp: 980, league: 'Gold', avatarColor: '#1cb0f6', isDemoSeed: true },
-
-  // Diamond
-  { id: 'seed-d1', username: 'PuneGhost01', weeklyXp: 2240, league: 'Diamond', avatarColor: '#1cb0f6', isDemoSeed: true },
-  { id: 'seed-d2', username: 'PeekoLegend', weeklyXp: 1960, league: 'Diamond', avatarColor: '#58cc02', isDemoSeed: true },
-  { id: 'seed-d3', username: 'SahyadriFox', weeklyXp: 1620, league: 'Diamond', avatarColor: '#ce82ff', isDemoSeed: true },
-];
 
 export const BOT_NAMES = [
   'SneakyPeaky',
