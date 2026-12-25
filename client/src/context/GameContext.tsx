@@ -8,9 +8,9 @@ import React, {
 } from 'react';
 import {
   ACHIEVEMENTS,
+  BOT_COLORS,
   LEAGUE_THRESHOLDS,
   LOSS_GEMS,
-  SEEDED_LEADERBOARD,
   SHOP_ITEMS,
   STARTING_GEMS,
   WIN_GEMS,
@@ -97,7 +97,7 @@ const DEFAULT_STATE: PersistedState = {
   onboardingCompleted: false,
   gems: STARTING_GEMS,
   xp: 0,
-  weeklyXp: 85,
+  weeklyXp: 0,
   streak: 1,
   lastStreakDate: null,
   ownedUpgrades: [],
@@ -241,30 +241,39 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({
     });
   }, []);
 
-  // Fetch live leaderboard from backend if available
+  // Fetch real player leaderboard from backend
   useEffect(() => {
     api
       .getLeaderboard(state.auth?.token)
       .then((res) => {
         if (Array.isArray(res.leaderboard)) {
-          const mapped: LeaderboardEntry[] = res.leaderboard.map((u, idx) => ({
-            id: String(u._id || u.id || `live-${idx}`),
-            username: String(u.username || 'Player'),
-            weeklyXp: Number(u.xp || 0),
-            league: computeLeagueFromWeeklyXp(Number(u.xp || 0)),
-            avatarColor: '#58cc02',
-            isDemoSeed: false,
-            isCurrentUser:
-              state.auth?.username === u.username ||
-              state.username === u.username,
-          }));
+          const mapped: LeaderboardEntry[] = res.leaderboard
+            .filter((u) => typeof u.username === 'string' && String(u.username).trim().length > 0)
+            .map((u, idx) => {
+              const uname = String(u.username).trim();
+              const xpVal = Number(u.xp || 0);
+              const isCurrent =
+                (state.auth?.username && state.auth.username === uname) ||
+                state.username === uname;
+              return {
+                id: String(u._id || u.id || `live-${idx}`),
+                username: uname,
+                weeklyXp: xpVal,
+                league: computeLeagueFromWeeklyXp(xpVal),
+                avatarColor: isCurrent
+                  ? '#58cc02'
+                  : BOT_COLORS[idx % BOT_COLORS.length],
+                isDemoSeed: false,
+                isCurrentUser: Boolean(isCurrent),
+              };
+            });
           setLiveLeaderboard(mapped);
         }
       })
       .catch(() => {
-        // Offline or backend not running — demo seeded list handles this cleanly
+        setLiveLeaderboard([]);
       });
-  }, [state.auth, state.xp, state.username]);
+  }, [state.auth, state.xp, state.username, state.stats.matchesPlayed]);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -745,29 +754,23 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [state.stats.matchesPlayed, state.stats.matchesWon]);
 
   const leaderboard = useMemo(() => {
-    const currentUserEntry: LeaderboardEntry = {
-      id: 'current-user',
-      username: state.username,
-      weeklyXp: state.weeklyXp,
-      league,
-      avatarColor: '#58cc02',
-      isDemoSeed: false,
-      isCurrentUser: true,
-    };
+    const combined: LeaderboardEntry[] = [...liveLeaderboard];
+    const hasCurrentUser = combined.some((e) => e.isCurrentUser);
 
-    const combined = [...SEEDED_LEADERBOARD];
-    // Merge live entries without duplicating current user
-    for (const live of liveLeaderboard) {
-      if (
-        live.username !== currentUserEntry.username &&
-        !combined.some((e) => e.username === live.username)
-      ) {
-        combined.push(live);
-      }
+    if (!hasCurrentUser && state.username.trim()) {
+      combined.push({
+        id: state.auth?.id || 'current-user',
+        username: state.username,
+        weeklyXp: state.weeklyXp,
+        league,
+        avatarColor: '#58cc02',
+        isDemoSeed: false,
+        isCurrentUser: true,
+      });
     }
-    combined.push(currentUserEntry);
+
     return combined.sort((a, b) => b.weeklyXp - a.weeklyXp);
-  }, [state.username, state.weeklyXp, league, liveLeaderboard]);
+  }, [state.auth?.id, state.username, state.weeklyXp, league, liveLeaderboard]);
 
   return (
     <GameContext.Provider
