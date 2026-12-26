@@ -265,13 +265,18 @@ export const MatchScreen: React.FC = () => {
             playerId: humanId,
             lat: latitude,
             lng: longitude,
+            accuracy,
           });
         }
       },
       (err) => {
         if (err.code === err.PERMISSION_DENIED) {
+          if (watchIdRef.current !== null && 'geolocation' in navigator) {
+            navigator.geolocation.clearWatch(watchIdRef.current);
+            watchIdRef.current = null;
+          }
           setGpsError(
-            'Location permission denied. Enable GPS permission or switch to Simulation mode.'
+            'Location permission denied. Tracking stopped. Enable GPS permission or switch to Simulation mode.'
           );
         } else if (err.code === err.POSITION_UNAVAILABLE) {
           setGpsError(
