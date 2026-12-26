@@ -13,7 +13,8 @@
     "server": "npm --workspace=server run start",
     "dev:all": "concurrently -k -n CLIENT,SERVER -c green,blue \"npm run client\" \"npm run server\"",
     "build": "npm --workspace=client run build",
-    "preview": "npm --workspace=client run preview"
+    "preview": "npm --workspace=client run preview",
+    "test:security": "npm --workspace=server run test:security"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"
