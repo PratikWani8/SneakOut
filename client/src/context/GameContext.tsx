@@ -214,6 +214,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({
     soundManager.hapticsEnabled = state.settings.hapticsEnabled;
   }, [state.settings.soundEnabled, state.settings.hapticsEnabled]);
 
+  // Keep Socket.IO handshake auth synced with current session token
+  useEffect(() => {
+    socketService.setAuthToken(state.auth?.token || null);
+  }, [state.auth?.token]);
+
   // Persist to localStorage
   useEffect(() => {
     try {
