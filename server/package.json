@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "node index.js",
-    "dev": "node --watch index.js"
+    "dev": "node --watch index.js",
+    "test:security": "node --test tests/security.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

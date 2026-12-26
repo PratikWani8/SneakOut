@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { env } from './env.js';
 import { ShopItemModel } from './models/ShopItem.js';
+import { redactMongoUri } from './security/validators.js';
 
 export const DEFAULT_SHOP_ITEMS = [
   {
@@ -33,7 +34,7 @@ export const DEFAULT_SHOP_ITEMS = [
   },
 ];
 
-// In-memory store when MongoDB is not running locally
+// In-memory store strictly for local development when ALLOW_MEMORY_DB_FALLBACK=true
 export const memoryStore = {
   users: new Map(), // id -> user object
   usersByEmail: new Map(), // email -> id
@@ -47,14 +48,20 @@ export const memoryStore = {
 
 export let isMongoConnected = false;
 
-export async function connectDatabase() {
-  const uri = env.MONGODB_URI;
+export async function connectDatabase(options = {}) {
+  const {
+    nodeEnv = env.NODE_ENV,
+    allowMemoryFallback = env.ALLOW_MEMORY_DB_FALLBACK,
+    uri = env.MONGODB_URI,
+  } = options;
+
   try {
     await mongoose.connect(uri, {
       serverSelectionTimeoutMS: 2000,
+      autoIndex: nodeEnv !== 'production',
     });
     isMongoConnected = true;
-    console.log('[DB] Connected to MongoDB:', uri);
+    console.log('[DB] Connected to MongoDB:', redactMongoUri(uri));
 
     // Seed shop items idempotently
     for (const item of DEFAULT_SHOP_ITEMS) {
@@ -66,8 +73,16 @@ export async function connectDatabase() {
     }
   } catch (err) {
     isMongoConnected = false;
+    if (nodeEnv === 'production' && !allowMemoryFallback) {
+      throw new Error(
+        `[DB] Fatal: MongoDB connection failed in production. Refusing insecure in-memory fallback. (${err.message})`
+      );
+    }
+    if (!allowMemoryFallback) {
+      throw new Error(`[DB] Fatal: MongoDB unavailable and fallback disabled. (${err.message})`);
+    }
     console.warn(
-      '[DB] MongoDB unavailable locally — running with in-memory fallback store:',
+      '[DB] MongoDB unavailable in development — running with in-memory fallback store:',
       err.message
     );
   }

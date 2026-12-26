@@ -22,6 +22,7 @@ async function request<T>(
   }
 
   const res = await fetch(`${API_BASE}${path}`, {
+    credentials: 'include',
     ...options,
     headers,
   });

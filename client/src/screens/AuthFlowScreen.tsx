@@ -63,8 +63,12 @@ export const AuthFlowScreen: React.FC = () => {
       setError('Please enter a valid email address.');
       return;
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters.');
+      return;
+    }
+    if (!/[A-Za-z]/.test(password) || !/[0-9!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?`~]/.test(password)) {
+      setError('Password must include letters and at least one number or symbol.');
       return;
     }
     if (password !== confirmPassword) {
@@ -241,10 +245,10 @@ export const AuthFlowScreen: React.FC = () => {
                       type={showPassword ? 'text' : 'password'}
                       autoComplete="new-password"
                       required
-                      minLength={6}
+                      minLength={8}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="At least 6 characters"
+                      placeholder="8+ chars with a number or symbol"
                       className="w-full rounded-2xl border-2 border-[#e5e5e5] focus:border-[#1cb0f6] focus:outline-none pl-3.5 pr-11 py-3 text-sm font-bold text-[#4b4b4b] bg-[#f8fafc]"
                     />
                     <button
