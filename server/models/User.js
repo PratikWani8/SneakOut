@@ -28,6 +28,12 @@ const userSchema = new mongoose.Schema({
   password: {
     type: String,
     required: true,
+    select: false,
+  },
+  tokenVersion: {
+    type: Number,
+    default: 0,
+    min: 0,
   },
   gems: {
     type: Number,
@@ -60,6 +66,7 @@ const userSchema = new mongoose.Schema({
   claimedMatchIds: {
     type: [String],
     default: [],
+    select: false,
   },
   createdAt: {
     type: Date,
