@@ -1,6 +1,18 @@
+import crypto from 'crypto';
 import { isMongoConnected, memoryStore } from '../db.js';
+import { env } from '../env.js';
+import { extractTokenFromHeaders, verifyToken } from '../middleware/auth.js';
 import { RoomModel } from '../models/Room.js';
 import { MatchModel } from '../models/Match.js';
+import { UserModel } from '../models/User.js';
+import {
+  createSocketRateLimiter,
+  isValidCoordinate,
+  isValidGpsAccuracy,
+  isValidPhaseTransition,
+  isValidSafeId,
+  ROOM_CODE_RE,
+} from '../security/validators.js';
 
 const EARTH_RADIUS_M = 6371000;
 function toRad(deg) {
@@ -19,27 +31,38 @@ export function serverDistanceMeters(a, b) {
   return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-function isValidCoordinate(lat, lng) {
-  return (
-    typeof lat === 'number' &&
-    typeof lng === 'number' &&
-    Number.isFinite(lat) &&
-    Number.isFinite(lng) &&
-    lat >= -90 &&
-    lat <= 90 &&
-    lng >= -180 &&
-    lng <= 180
-  );
-}
-
-// Active authoritative match states in memory for fast validation
-const activeLiveMatches = new Map();
+// Active authoritative match states in memory (short-lived, purged on end/TTL)
+export const activeLiveMatches = new Map();
 
 // Active 30-second Real GPS matchmaking lobbies
 const GPS_MATCHMAKING_SEC = 30;
-const GPS_AVATAR_COLORS = ['#58cc02', '#1cb0f6', '#ff9600', '#ce82ff', '#ffc800', '#ff4b4b'];
-const openGpsLobbyByKey = new Map(); // arenaSize -> lobby
-const gpsLobbyById = new Map(); // lobbyId -> lobby
+const GPS_AVATAR_COLORS = [
+  '#58cc02',
+  '#1cb0f6',
+  '#ff9600',
+  '#ce82ff',
+  '#ffc800',
+  '#ff4b4b',
+];
+const openGpsLobbyByKey = new Map();
+const gpsLobbyById = new Map();
+
+// Per-socket, per-event rate limiter
+const socketLimiter = createSocketRateLimiter();
+
+// Periodic cleanup for completed/stale matches (GPS privacy retention policy)
+const retentionSweep = setInterval(() => {
+  const cutoff = Date.now() - env.MATCH_RETENTION_MS;
+  for (const [matchId, match] of activeLiveMatches.entries()) {
+    const isCompleted = match.status === 'completed';
+    const isStale = (match.updatedAt || match.createdAt || 0) < cutoff;
+    if (isCompleted || isStale) {
+      match.positions?.clear();
+      activeLiveMatches.delete(matchId);
+    }
+  }
+}, 60 * 1000);
+retentionSweep.unref?.();
 
 function emitMatchmakingUpdate(io, lobby) {
   const remainingSec = Math.max(
@@ -106,7 +129,7 @@ function finalizeGpsLobby(io, lobby) {
   }
 
   const now = Date.now();
-  const matchId = `gps_match_${now}_${Math.random().toString(36).slice(2, 6)}`;
+  const matchId = `gps_match_${now}_${crypto.randomBytes(4).toString('hex')}`;
   const liveState = {
     matchId,
     roomId: lobby.roomId,
@@ -116,17 +139,20 @@ function finalizeGpsLobby(io, lobby) {
     status: 'active',
     roles,
     positions: new Map(),
+    createdAt: now,
+    updatedAt: now,
   };
   for (const p of lobby.players) {
     liveState.positions.set(p.id, {
-      lat: 18.5204,
-      lng: 73.8567,
+      lat: 0,
+      lng: 0,
       alive: true,
       cloakedUntil: 0,
       cloakCooldownUntil: 0,
       scanCooldownUntil: 0,
-      lastMovedAt: now,
+      lastMovedAt: 0,
       hasInitialFix: false,
+      upgrades: p.upgrades || [],
     });
   }
   activeLiveMatches.set(matchId, liveState);
@@ -167,14 +193,21 @@ function formatRoomForClient(doc) {
     roomId: String(doc._id || doc.roomId),
     roomCode: doc.roomCode,
     hostId: doc.hostId,
-    members: doc.players || doc.members || [],
+    members: (doc.players || doc.members || []).map((p) => ({
+      id: p.id,
+      username: p.username,
+      role: p.role,
+      ready: Boolean(p.ready),
+      isHost: Boolean(p.isHost),
+      avatarColor: p.avatarColor || '#1cb0f6',
+    })),
     settings: doc.settings,
     status: doc.status,
   };
 }
 
 async function getRoomById(roomId) {
-  if (typeof roomId !== 'string' || !roomId) return null;
+  if (!isValidSafeId(roomId)) return null;
   if (isMongoConnected) {
     return RoomModel.findById(roomId).catch(() => null);
   }
@@ -189,17 +222,120 @@ async function saveRoom(room) {
   }
 }
 
+async function getUserRecord(userId) {
+  if (!isValidSafeId(userId)) return null;
+  if (isMongoConnected) {
+    return UserModel.findById(userId)
+      .select('username ownedUpgrades tokenVersion')
+      .catch(() => null);
+  }
+  return memoryStore.users.get(userId) || null;
+}
+
+function sanitizeDisplayName(raw) {
+  if (typeof raw !== 'string') return 'Explorer';
+  const cleaned = raw.trim().replace(/[^A-Za-z0-9_ -]/g, '').slice(0, 20);
+  return cleaned || 'Explorer';
+}
+
+function resolveActorId(socket, claimedPlayerId) {
+  // Authenticated sockets may ONLY act as their verified JWT userId
+  if (socket.data.authUserId) {
+    if (claimedPlayerId && claimedPlayerId !== socket.data.authUserId) {
+      return null; // Reject impersonation attempt
+    }
+    return socket.data.authUserId;
+  }
+  // Development guest fallback (forbidden in production by io.use)
+  if (env.ALLOW_GUEST_SOCKETS && socket.data.playerId) {
+    if (claimedPlayerId && claimedPlayerId !== socket.data.playerId) {
+      return null;
+    }
+    return socket.data.playerId;
+  }
+  return null;
+}
+
 export function attachMatchSockets(io) {
+  // Socket.IO connection authentication middleware
+  io.use(async (socket, next) => {
+    try {
+      const handshakeToken =
+        (typeof socket.handshake.auth?.token === 'string' &&
+          socket.handshake.auth.token.trim()) ||
+        extractTokenFromHeaders(socket.handshake.headers || {});
+
+      if (handshakeToken) {
+        const decoded = verifyToken(handshakeToken);
+        const user = await getUserRecord(decoded.userId);
+        if (!user) {
+          return next(new Error('Authentication failed.'));
+        }
+        const dbVersion = typeof user.tokenVersion === 'number' ? user.tokenVersion : 0;
+        const tokVersion = typeof decoded.tv === 'number' ? decoded.tv : 0;
+        if (dbVersion !== tokVersion) {
+          return next(new Error('Session expired.'));
+        }
+        socket.data.authUserId = String(decoded.userId);
+        socket.data.playerId = String(decoded.userId);
+        socket.data.username = sanitizeDisplayName(user.username || 'Explorer');
+        socket.data.ownedUpgrades = Array.isArray(user.ownedUpgrades)
+          ? user.ownedUpgrades
+          : [];
+        socket.data.isAuthenticated = true;
+        return next();
+      }
+
+      if (!env.ALLOW_GUEST_SOCKETS) {
+        return next(new Error('Authentication required.'));
+      }
+
+      // Local development only: guest sockets cannot impersonate registered user IDs
+      socket.data.isAuthenticated = false;
+      socket.data.ownedUpgrades = [];
+      return next();
+    } catch {
+      return next(new Error('Invalid or expired socket token.'));
+    }
+  });
+
   io.on('connection', (socket) => {
-    socket.on('room:join', async ({ roomCode, playerId, username }) => {
+    const allowEvent = (event, maxEvents, windowMs) => {
+      const ok = socketLimiter.allow(socket.id, event, maxEvents, windowMs);
+      if (!ok) {
+        socket.emit('room:error', {
+          message: 'Rate limit exceeded. Please slow down.',
+        });
+      }
+      return ok;
+    };
+
+    socket.on('room:join', async (payload = {}) => {
+      if (!allowEvent('room:join', 10, 10000)) return;
       try {
-        if (typeof playerId !== 'string' || !playerId.trim()) {
-          socket.emit('room:error', { message: 'Valid playerId is required.' });
+        const { roomCode, playerId, username } = payload || {};
+        const code = String(roomCode || '').trim().toUpperCase();
+        if (!ROOM_CODE_RE.test(code)) {
+          socket.emit('room:error', { message: 'Invalid room code format.' });
           return;
         }
-        const code = String(roomCode || '').trim().toUpperCase();
-        if (!/^[A-Z0-9]{4,8}$/.test(code)) {
-          socket.emit('room:error', { message: 'Invalid room code format.' });
+
+        // Determine verified actor ID
+        let actorId = socket.data.authUserId;
+        if (!actorId) {
+          if (!env.ALLOW_GUEST_SOCKETS || !isValidSafeId(playerId)) {
+            socket.emit('room:error', { message: 'Authentication required.' });
+            return;
+          }
+          // Prevent guest from claiming a registered account ID
+          const existingAccount = await getUserRecord(playerId);
+          if (existingAccount) {
+            socket.emit('room:error', { message: 'Unauthorized player identity.' });
+            return;
+          }
+          actorId = playerId.trim();
+        } else if (playerId && playerId !== actorId) {
+          socket.emit('room:error', { message: 'Identity mismatch rejected.' });
           return;
         }
 
@@ -217,23 +353,29 @@ export function attachMatchSockets(io) {
         }
 
         const roomId = String(room._id || room.roomId);
-        socket.join(`room:${roomId}`);
-        socket.data.roomId = roomId;
-        socket.data.playerId = playerId.trim();
-
-        const cleanName =
-          typeof username === 'string' && username.trim()
-            ? username.trim().slice(0, 24)
-            : 'Explorer';
-
         const players = room.players || [];
-        if (!players.some((p) => p.id === socket.data.playerId)) {
-          if (players.length >= 6) {
-            socket.emit('room:error', { message: 'Room is full (max 6).' });
+        const maxPlayers = [2, 4, 6].includes(room.settings?.teamSize)
+          ? room.settings.teamSize
+          : 6;
+
+        const alreadyMember = players.some((p) => p.id === actorId);
+        if (!alreadyMember) {
+          if (room.status === 'in_match') {
+            socket.emit('room:error', { message: 'Match has already started.' });
             return;
           }
+          if (players.length >= maxPlayers) {
+            socket.emit('room:error', {
+              message: `Room is full (max ${maxPlayers}).`,
+            });
+            return;
+          }
+          const cleanName = socket.data.isAuthenticated
+            ? socket.data.username
+            : sanitizeDisplayName(username);
+
           players.push({
-            id: socket.data.playerId,
+            id: actorId,
             username: cleanName,
             role: 'random',
             ready: false,
@@ -244,16 +386,22 @@ export function attachMatchSockets(io) {
           await saveRoom(room);
         }
 
+        socket.join(`room:${roomId}`);
+        socket.data.roomId = roomId;
+        socket.data.playerId = actorId;
+
         io.to(`room:${roomId}`).emit('room:update', formatRoomForClient(room));
-      } catch (err) {
-        socket.emit('room:error', { message: err.message });
+      } catch {
+        socket.emit('room:error', { message: 'Unable to join room.' });
       }
     });
 
-    socket.on('room:leave', async ({ roomId, playerId }) => {
+    socket.on('room:leave', async (payload = {}) => {
+      if (!allowEvent('room:leave', 10, 10000)) return;
       try {
-        const actorId = socket.data.playerId;
-        if (!actorId || actorId !== playerId) return;
+        const { roomId, playerId } = payload || {};
+        const actorId = resolveActorId(socket, playerId);
+        if (!actorId || !isValidSafeId(roomId)) return;
         const room = await getRoomById(roomId);
         if (!room) return;
         room.players = (room.players || []).filter((p) => p.id !== actorId);
@@ -263,42 +411,53 @@ export function attachMatchSockets(io) {
         }
         await saveRoom(room);
         socket.leave(`room:${roomId}`);
+        if (socket.data.roomId === roomId) {
+          socket.data.roomId = null;
+        }
         io.to(`room:${roomId}`).emit('room:update', formatRoomForClient(room));
       } catch {
         // Ignore cleanup errors
       }
     });
 
-    socket.on('room:player-ready', async ({ roomId, playerId, ready }) => {
-      const actorId = socket.data.playerId;
-      if (!actorId || actorId !== playerId) return;
+    socket.on('room:player-ready', async (payload = {}) => {
+      if (!allowEvent('room:player-ready', 15, 10000)) return;
+      const { roomId, playerId, ready } = payload || {};
+      const actorId = resolveActorId(socket, playerId);
+      if (!actorId || !isValidSafeId(roomId) || socket.data.roomId !== roomId) return;
       const room = await getRoomById(roomId);
-      if (!room) return;
-      room.players = (room.players || []).map((p) =>
+      if (!room || !(room.players || []).some((p) => p.id === actorId)) return;
+      room.players = room.players.map((p) =>
         p.id === actorId ? { ...p, ready: Boolean(ready) } : p
       );
       await saveRoom(room);
       io.to(`room:${roomId}`).emit('room:update', formatRoomForClient(room));
     });
 
-    socket.on('room:role', async ({ roomId, playerId, role }) => {
-      const actorId = socket.data.playerId;
-      if (!actorId || actorId !== playerId) return;
+    socket.on('room:role', async (payload = {}) => {
+      if (!allowEvent('room:role', 15, 10000)) return;
+      const { roomId, playerId, role } = payload || {};
+      const actorId = resolveActorId(socket, playerId);
+      if (!actorId || !isValidSafeId(roomId) || socket.data.roomId !== roomId) return;
       if (!['hider', 'seeker', 'random'].includes(role)) return;
       const room = await getRoomById(roomId);
-      if (!room) return;
-      room.players = (room.players || []).map((p) =>
+      if (!room || room.status === 'in_match') return;
+      if (!(room.players || []).some((p) => p.id === actorId)) return;
+      room.players = room.players.map((p) =>
         p.id === actorId ? { ...p, role } : p
       );
       await saveRoom(room);
       io.to(`room:${roomId}`).emit('room:update', formatRoomForClient(room));
     });
 
-    socket.on('room:settings', async ({ roomId, playerId, settings }) => {
-      const actorId = socket.data.playerId;
-      if (!actorId || actorId !== playerId) return;
+    socket.on('room:settings', async (payload = {}) => {
+      if (!allowEvent('room:settings', 15, 10000)) return;
+      const { roomId, playerId, settings } = payload || {};
+      const actorId = resolveActorId(socket, playerId);
+      if (!actorId || !isValidSafeId(roomId) || socket.data.roomId !== roomId) return;
       const room = await getRoomById(roomId);
-      if (!room || room.hostId !== actorId) return;
+      if (!room || room.hostId !== actorId || room.status === 'in_match') return;
+
       const safeArena = [300, 500, 800].includes(settings?.arenaSize)
         ? settings.arenaSize
         : room.settings.arenaSize;
@@ -309,8 +468,9 @@ export function attachMatchSockets(io) {
         ? settings.mode
         : room.settings.mode;
       const safePresetId =
-        typeof settings?.presetId === 'string' && settings.presetId.trim()
-          ? settings.presetId.trim().slice(0, 40)
+        typeof settings?.presetId === 'string' &&
+        /^[A-Za-z0-9_-]{2,40}$/.test(settings.presetId.trim())
+          ? settings.presetId.trim()
           : room.settings.presetId;
       const safeTeamSize = [2, 4, 6].includes(settings?.teamSize)
         ? settings.teamSize
@@ -319,6 +479,7 @@ export function attachMatchSockets(io) {
         typeof settings?.includeBots === 'boolean'
           ? settings.includeBots
           : room.settings.includeBots ?? true;
+
       room.settings = {
         ...room.settings,
         arenaSize: safeArena,
@@ -332,9 +493,11 @@ export function attachMatchSockets(io) {
       io.to(`room:${roomId}`).emit('room:update', formatRoomForClient(room));
     });
 
-    socket.on('match:start', async ({ roomId, hostId }) => {
-      const actorId = socket.data.playerId;
-      if (!actorId || actorId !== hostId) {
+    socket.on('match:start', async (payload = {}) => {
+      if (!allowEvent('match:start', 5, 10000)) return;
+      const { roomId, hostId } = payload || {};
+      const actorId = resolveActorId(socket, hostId);
+      if (!actorId || !isValidSafeId(roomId) || socket.data.roomId !== roomId) {
         socket.emit('room:error', { message: 'Unauthorized match start.' });
         return;
       }
@@ -345,6 +508,10 @@ export function attachMatchSockets(io) {
       }
       if (room.hostId !== actorId) {
         socket.emit('room:error', { message: 'Only the host can start the match.' });
+        return;
+      }
+      if (room.status === 'in_match') {
+        socket.emit('room:error', { message: 'Match already in progress.' });
         return;
       }
 
@@ -361,14 +528,14 @@ export function attachMatchSockets(io) {
         }
       }
       if (!seekerAssigned && members.length > 0) {
-        const chosen = members[Math.floor(Math.random() * members.length)];
+        const chosen = members[crypto.randomInt(0, members.length)];
         roles[chosen.id] = 'seeker';
       }
 
       room.status = 'in_match';
       await saveRoom(room);
 
-      const matchId = `live_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const matchId = `live_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
       const now = Date.now();
       const liveState = {
         matchId,
@@ -379,17 +546,21 @@ export function attachMatchSockets(io) {
         status: 'active',
         roles,
         positions: new Map(),
+        createdAt: now,
+        updatedAt: now,
       };
       for (const m of members) {
+        const u = await getUserRecord(m.id);
         liveState.positions.set(m.id, {
-          lat: 18.5204,
-          lng: 73.8567,
+          lat: 0,
+          lng: 0,
           alive: true,
           cloakedUntil: 0,
           cloakCooldownUntil: 0,
           scanCooldownUntil: 0,
-          lastMovedAt: now,
+          lastMovedAt: 0,
           hasInitialFix: false,
+          upgrades: Array.isArray(u?.ownedUpgrades) ? u.ownedUpgrades : [],
         });
       }
       activeLiveMatches.set(matchId, liveState);
@@ -397,7 +568,11 @@ export function attachMatchSockets(io) {
       if (isMongoConnected) {
         await MatchModel.create({
           roomId,
-          players: members,
+          players: members.map((m) => ({
+            id: m.id,
+            username: m.username,
+            role: roles[m.id] || 'hider',
+          })),
           roles,
           gameMode: room.settings.mode,
           gamePhase: 'HIDER_SCATTER',
@@ -422,39 +597,68 @@ export function attachMatchSockets(io) {
     });
 
     // Authoritative multiplayer gameplay events
-    socket.on('match:phase', ({ roomId, matchId, phase }) => {
+    socket.on('match:phase', (payload = {}) => {
+      if (!allowEvent('match:phase', 10, 10000)) return;
+      const { roomId, matchId, phase } = payload || {};
+      const actorId = resolveActorId(socket);
       const m = activeLiveMatches.get(matchId);
-      if (!m || m.roomId !== roomId || m.hostId !== socket.data.playerId) return;
+      if (!actorId || !m || m.roomId !== roomId || m.hostId !== actorId) return;
+      if (m.status !== 'active' || !isValidPhaseTransition(m.phase, phase)) return;
       m.phase = phase;
+      m.updatedAt = Date.now();
       io.to(`room:${roomId}`).emit('match:phase', { matchId, phase });
     });
 
-    socket.on('zone:update', ({ roomId, matchId, zoneRadius }) => {
+    socket.on('zone:update', (payload = {}) => {
+      if (!allowEvent('zone:update', 20, 5000)) return;
+      const { roomId, matchId, zoneRadius } = payload || {};
+      const actorId = resolveActorId(socket);
       const m = activeLiveMatches.get(matchId);
-      if (!m || m.roomId !== roomId || m.hostId !== socket.data.playerId) return;
-      if (typeof zoneRadius !== 'number' || zoneRadius < 5 || zoneRadius > 2000) return;
+      if (!actorId || !m || m.roomId !== roomId || m.hostId !== actorId) return;
+      if (
+        m.status !== 'active' ||
+        typeof zoneRadius !== 'number' ||
+        !Number.isFinite(zoneRadius) ||
+        zoneRadius < 5 ||
+        zoneRadius > 2000
+      ) {
+        return;
+      }
       m.zoneRadius = zoneRadius;
+      m.updatedAt = Date.now();
       io.to(`room:${roomId}`).emit('zone:update', { matchId, zoneRadius });
     });
 
-    // Restrict GPS/location updates strictly to authorized participants inside the room
-    socket.on('player:move', ({ roomId, matchId, playerId, lat, lng }) => {
-      const actorId = socket.data.playerId;
-      if (!actorId || actorId !== playerId) return;
-      if (!isValidCoordinate(lat, lng)) return;
+    // GPS/location updates: strictly authorized participants, validated speed, accuracy, & rate
+    socket.on('player:move', (payload = {}) => {
+      if (!allowEvent('player:move', 25, 2000)) return;
+      const { roomId, matchId, playerId, lat, lng, accuracy } = payload || {};
+      const actorId = resolveActorId(socket, playerId);
+      if (!actorId || socket.data.roomId !== roomId) return;
+      if (!isValidCoordinate(lat, lng) || !isValidGpsAccuracy(accuracy, env.GPS_MAX_ACCURACY_M)) {
+        return;
+      }
+
       const m = activeLiveMatches.get(matchId);
-      if (!m || m.roomId !== roomId || !m.positions.has(actorId)) return;
+      if (!m || m.status !== 'active' || m.roomId !== roomId || !m.positions.has(actorId)) {
+        return;
+      }
 
       const prev = m.positions.get(actorId);
       if (!prev.alive) return;
 
       const now = Date.now();
-      // Anti-teleport guard after initial position lock
+      // Reject excessively frequent updates
+      if (prev.lastMovedAt > 0 && now - prev.lastMovedAt < env.GPS_MIN_UPDATE_INTERVAL_MS) {
+        return;
+      }
+
+      // Anti-teleport / impossible speed guard after initial position lock
       if (prev.hasInitialFix) {
         const dtSec = Math.max(0.1, (now - prev.lastMovedAt) / 1000);
         const dist = serverDistanceMeters(prev, { lat, lng });
-        if (dist / dtSec > 60) {
-          return; // Drop physically impossible jump
+        if (dist / dtSec > env.MAX_GPS_SPEED_MPS) {
+          return; // Silently drop suspicious teleport without logging precise coordinates
         }
       }
 
@@ -465,7 +669,9 @@ export function attachMatchSockets(io) {
         lastMovedAt: now,
         hasInitialFix: true,
       });
+      m.updatedAt = now;
 
+      // Broadcast only to authorized participants inside the same active room
       socket.to(`room:${roomId}`).emit('player:move', {
         playerId: actorId,
         lat,
@@ -473,20 +679,28 @@ export function attachMatchSockets(io) {
       });
     });
 
-    socket.on('player:cloak', ({ roomId, matchId, playerId, durationSec }) => {
-      const actorId = socket.data.playerId;
-      if (!actorId || actorId !== playerId) return;
+    socket.on('player:cloak', (payload = {}) => {
+      if (!allowEvent('player:cloak', 6, 10000)) return;
+      const { roomId, matchId, playerId } = payload || {};
+      const actorId = resolveActorId(socket, playerId);
+      if (!actorId || socket.data.roomId !== roomId) return;
       const m = activeLiveMatches.get(matchId);
-      if (!m || m.roomId !== roomId || !m.positions.has(actorId)) return;
+      if (!m || m.status !== 'active' || m.roomId !== roomId || !m.positions.has(actorId)) {
+        return;
+      }
       if (m.roles[actorId] !== 'hider') return;
 
       const cur = m.positions.get(actorId);
       const now = Date.now();
       if (!cur.alive || now < cur.cloakCooldownUntil) return;
 
-      const safeDuration = durationSec === 12 ? 12 : 8;
+      // Server-authoritative upgrade check (never trust client durationSec)
+      const hasCloakPlus =
+        Array.isArray(cur.upgrades) && cur.upgrades.includes('cloak_plus');
+      const safeDuration = hasCloakPlus ? 12 : 8;
       cur.cloakedUntil = now + safeDuration * 1000;
       cur.cloakCooldownUntil = now + (safeDuration + 18) * 1000;
+      m.updatedAt = now;
 
       io.to(`room:${roomId}`).emit('player:cloak', {
         playerId: actorId,
@@ -494,11 +708,15 @@ export function attachMatchSockets(io) {
       });
     });
 
-    socket.on('player:scan', ({ roomId, matchId, seekerId, scanRadius }) => {
-      const actorId = socket.data.playerId;
-      if (!actorId || actorId !== seekerId) return;
+    socket.on('player:scan', (payload = {}) => {
+      if (!allowEvent('player:scan', 6, 10000)) return;
+      const { roomId, matchId, seekerId } = payload || {};
+      const actorId = resolveActorId(socket, seekerId);
+      if (!actorId || socket.data.roomId !== roomId) return;
       const m = activeLiveMatches.get(matchId);
-      if (!m || m.roomId !== roomId || m.roles[actorId] !== 'seeker') return;
+      if (!m || m.status !== 'active' || m.roomId !== roomId || m.roles[actorId] !== 'seeker') {
+        return;
+      }
 
       const seekerPos = m.positions.get(actorId);
       const now = Date.now();
@@ -506,8 +724,12 @@ export function attachMatchSockets(io) {
         return;
       }
 
-      seekerPos.scanCooldownUntil = now + 7000;
-      const allowedRadius = scanRadius === 400 ? 400 : 260;
+      // Server-authoritative upgrade checks (never trust client scanRadius/cooldown)
+      const upgrades = Array.isArray(seekerPos.upgrades) ? seekerPos.upgrades : [];
+      const allowedRadius = upgrades.includes('long_range_scanner') ? 400 : 260;
+      const cooldownSec = upgrades.includes('quick_recharge') ? 7 : 12;
+
+      seekerPos.scanCooldownUntil = now + cooldownSec * 1000;
       const detectedIds = [];
 
       for (const [pid, pos] of m.positions.entries()) {
@@ -515,12 +737,14 @@ export function attachMatchSockets(io) {
           pid !== actorId &&
           m.roles[pid] === 'hider' &&
           pos.alive &&
+          pos.hasInitialFix &&
           pos.cloakedUntil < now &&
           serverDistanceMeters(seekerPos, pos) <= allowedRadius
         ) {
           detectedIds.push(pid);
         }
       }
+      m.updatedAt = now;
 
       io.to(`room:${roomId}`).emit('player:scan', {
         seekerId: actorId,
@@ -529,11 +753,17 @@ export function attachMatchSockets(io) {
       });
     });
 
-    socket.on('player:tag', ({ roomId, matchId, seekerId, targetId }) => {
-      const actorId = socket.data.playerId;
-      if (!actorId || actorId !== seekerId) return;
+    socket.on('player:tag', (payload = {}) => {
+      if (!allowEvent('player:tag', 8, 10000)) return;
+      const { roomId, matchId, seekerId, targetId } = payload || {};
+      const actorId = resolveActorId(socket, seekerId);
+      if (!actorId || socket.data.roomId !== roomId || !isValidSafeId(targetId)) {
+        return;
+      }
       const m = activeLiveMatches.get(matchId);
-      if (!m || m.roomId !== roomId || m.roles[actorId] !== 'seeker') return;
+      if (!m || m.status !== 'active' || m.roomId !== roomId || m.roles[actorId] !== 'seeker') {
+        return;
+      }
       if (m.phase === 'HIDER_SCATTER' || m.phase === 'SEEKER_RELEASE') {
         socket.emit('room:error', {
           message: 'Tagging is disabled until search begins.',
@@ -542,8 +772,12 @@ export function attachMatchSockets(io) {
       }
       const seekerPos = m.positions.get(actorId);
       const targetPos = m.positions.get(targetId);
-      if (!seekerPos || !targetPos || !targetPos.alive) {
+      if (!seekerPos || !targetPos || !targetPos.alive || m.roles[targetId] !== 'hider') {
         socket.emit('room:error', { message: 'Target is no longer active.' });
+        return;
+      }
+      if (!seekerPos.hasInitialFix || !targetPos.hasInitialFix) {
+        socket.emit('room:error', { message: 'Waiting for player position sync.' });
         return;
       }
       if (targetPos.cloakedUntil > Date.now()) {
@@ -553,11 +787,12 @@ export function attachMatchSockets(io) {
       const dist = serverDistanceMeters(seekerPos, targetPos);
       if (dist > 15) {
         socket.emit('room:error', {
-          message: `Server rejected tag: ${Math.round(dist)}m exceeds 15m limit.`,
+          message: `Tag rejected: ${Math.round(dist)}m exceeds 15m limit.`,
         });
         return;
       }
       targetPos.alive = false;
+      m.updatedAt = Date.now();
       io.to(`room:${roomId}`).emit('player:tag', {
         seekerId: actorId,
         targetId,
@@ -565,117 +800,167 @@ export function attachMatchSockets(io) {
       });
     });
 
-    socket.on('match:pause', ({ roomId, matchId }) => {
+    socket.on('match:pause', (payload = {}) => {
+      if (!allowEvent('match:pause', 6, 10000)) return;
+      const { roomId, matchId } = payload || {};
+      const actorId = resolveActorId(socket);
       const m = activeLiveMatches.get(matchId);
-      if (!m || m.roomId !== roomId || !m.positions.has(socket.data.playerId)) return;
+      if (!actorId || !m || m.roomId !== roomId || m.hostId !== actorId) return;
+      if (m.status !== 'active') return;
       m.status = 'paused';
+      m.updatedAt = Date.now();
       io.to(`room:${roomId}`).emit('match:pause', { matchId });
     });
 
-    socket.on('match:resume', ({ roomId, matchId }) => {
+    socket.on('match:resume', (payload = {}) => {
+      if (!allowEvent('match:resume', 6, 10000)) return;
+      const { roomId, matchId } = payload || {};
+      const actorId = resolveActorId(socket);
       const m = activeLiveMatches.get(matchId);
-      if (!m || m.roomId !== roomId || !m.positions.has(socket.data.playerId)) return;
+      if (!actorId || !m || m.roomId !== roomId || m.hostId !== actorId) return;
+      if (m.status !== 'paused') return;
       m.status = 'active';
+      m.updatedAt = Date.now();
       io.to(`room:${roomId}`).emit('match:resume', { matchId });
     });
 
-    socket.on('match:end', ({ roomId, matchId, winner }) => {
+    socket.on('match:end', (payload = {}) => {
+      if (!allowEvent('match:end', 4, 10000)) return;
+      const { roomId, matchId, winner } = payload || {};
+      const actorId = resolveActorId(socket);
       const m = activeLiveMatches.get(matchId);
-      if (!m || m.roomId !== roomId || m.hostId !== socket.data.playerId) return;
+      if (!actorId || !m || m.roomId !== roomId || m.hostId !== actorId) return;
+      if (!['hiders', 'seeker'].includes(winner)) return;
       m.status = 'completed';
+      m.phase = 'MATCH_COMPLETE';
+      m.updatedAt = Date.now();
+      // Immediately clear precise GPS coordinates on match completion
+      m.positions.clear();
       io.to(`room:${roomId}`).emit('match:end', { matchId, winner });
     });
 
-    // ================= REAL GPS 15s MATCHMAKING =================
-    socket.on(
-      'matchmaking:join',
-      ({ playerId, username, role, arenaSize, pace, presetId, includeBots, hiderCount }) => {
-        if (typeof playerId !== 'string' || !playerId.trim()) return;
-        const pid = playerId.trim();
-        const cleanName =
-          typeof username === 'string' && username.trim()
-            ? username.trim().slice(0, 24)
-            : 'Explorer';
-        const safeRole = ['hider', 'seeker', 'random'].includes(role)
-          ? role
-          : 'random';
-        const safeArena = [300, 500, 800].includes(arenaSize) ? arenaSize : 300;
-        const safePace = ['demo', 'standard'].includes(pace) ? pace : 'demo';
-        const safePresetId =
-          typeof presetId === 'string' && presetId.trim()
-            ? presetId.trim().slice(0, 40)
-            : 'shivajinagar';
-        const safeIncludeBots =
-          typeof includeBots === 'boolean' ? includeBots : true;
-        const safeTeamSize = Math.min(6, Math.max(2, (Number(hiderCount) || 3) + 1));
+    // ================= REAL GPS 30s MATCHMAKING =================
+    socket.on('matchmaking:join', async (payload = {}) => {
+      if (!allowEvent('matchmaking:join', 6, 15000)) return;
+      const {
+        playerId,
+        username,
+        role,
+        arenaSize,
+        pace,
+        presetId,
+        includeBots,
+        hiderCount,
+      } = payload || {};
 
-        // Leave any previous waiting matchmaking lobby
-        if (socket.data.gpsLobbyId) {
-          removePlayerFromGpsLobby(io, socket.data.gpsLobbyId, pid);
-          socket.data.gpsLobbyId = null;
+      let pid = socket.data.authUserId;
+      if (!pid) {
+        if (!env.ALLOW_GUEST_SOCKETS || !isValidSafeId(playerId)) {
+          socket.emit('room:error', { message: 'Authentication required.' });
+          return;
         }
-
-        const key = String(safeArena);
-        let lobby = openGpsLobbyByKey.get(key);
-        const now = Date.now();
-
-        if (!lobby || lobby.status !== 'waiting' || lobby.players.length >= 6 || lobby.countdownEndAt <= now) {
-          const lobbyId = `gps_mm_${now}_${Math.random().toString(36).slice(2, 6)}`;
-          const roomCode = `GP${Math.floor(1000 + Math.random() * 9000)}`;
-          lobby = {
-            id: lobbyId,
-            key,
-            roomId: lobbyId,
-            roomCode,
-            status: 'waiting',
-            countdownEndAt: now + GPS_MATCHMAKING_SEC * 1000,
-            players: [],
-            settings: {
-              arenaSize: safeArena,
-              pace: safePace,
-              mode: 'gps',
-              presetId: safePresetId,
-              teamSize: safeTeamSize,
-              includeBots: safeIncludeBots,
-            },
-            tickTimer: null,
-            startTimer: null,
-          };
-
-          lobby.tickTimer = setInterval(() => {
-            if (lobby.status !== 'waiting') return;
-            emitMatchmakingUpdate(io, lobby);
-          }, 1000);
-
-          lobby.startTimer = setTimeout(() => {
-            finalizeGpsLobby(io, lobby);
-          }, GPS_MATCHMAKING_SEC * 1000);
-
-          openGpsLobbyByKey.set(key, lobby);
-          gpsLobbyById.set(lobbyId, lobby);
+        const existingAccount = await getUserRecord(playerId);
+        if (existingAccount) {
+          socket.emit('room:error', { message: 'Unauthorized player identity.' });
+          return;
         }
-
-        if (!lobby.players.some((p) => p.id === pid)) {
-          lobby.players.push({
-            id: pid,
-            username: cleanName,
-            role: safeRole,
-            avatarColor: GPS_AVATAR_COLORS[lobby.players.length % GPS_AVATAR_COLORS.length],
-          });
-        }
-
-        socket.join(`room:${lobby.roomId}`);
-        socket.data.roomId = lobby.roomId;
-        socket.data.playerId = pid;
-        socket.data.gpsLobbyId = lobby.id;
-
-        emitMatchmakingUpdate(io, lobby);
+        pid = playerId.trim();
+      } else if (playerId && playerId !== pid) {
+        socket.emit('room:error', { message: 'Identity mismatch rejected.' });
+        return;
       }
-    );
 
-    socket.on('matchmaking:leave', ({ lobbyId, playerId }) => {
+      const cleanName = socket.data.isAuthenticated
+        ? socket.data.username
+        : sanitizeDisplayName(username);
+      const safeRole = ['hider', 'seeker', 'random'].includes(role)
+        ? role
+        : 'random';
+      const safeArena = [300, 500, 800].includes(arenaSize) ? arenaSize : 300;
+      const safePace = ['demo', 'standard'].includes(pace) ? pace : 'demo';
+      const safePresetId =
+        typeof presetId === 'string' && /^[A-Za-z0-9_-]{2,40}$/.test(presetId.trim())
+          ? presetId.trim()
+          : 'shivajinagar';
+      const safeIncludeBots = typeof includeBots === 'boolean' ? includeBots : true;
+      const safeTeamSize = Math.min(6, Math.max(2, (Number(hiderCount) || 3) + 1));
+
+      if (socket.data.gpsLobbyId) {
+        removePlayerFromGpsLobby(io, socket.data.gpsLobbyId, pid);
+        socket.data.gpsLobbyId = null;
+      }
+
+      const key = String(safeArena);
+      let lobby = openGpsLobbyByKey.get(key);
+      const now = Date.now();
+
+      if (
+        !lobby ||
+        lobby.status !== 'waiting' ||
+        lobby.players.length >= 6 ||
+        lobby.countdownEndAt <= now
+      ) {
+        const lobbyId = `gps_mm_${now}_${crypto.randomBytes(4).toString('hex')}`;
+        const roomCode = `GP${crypto.randomInt(1000, 9999)}`;
+        lobby = {
+          id: lobbyId,
+          key,
+          roomId: lobbyId,
+          roomCode,
+          status: 'waiting',
+          countdownEndAt: now + GPS_MATCHMAKING_SEC * 1000,
+          players: [],
+          settings: {
+            arenaSize: safeArena,
+            pace: safePace,
+            mode: 'gps',
+            presetId: safePresetId,
+            teamSize: safeTeamSize,
+            includeBots: safeIncludeBots,
+          },
+          tickTimer: null,
+          startTimer: null,
+        };
+
+        lobby.tickTimer = setInterval(() => {
+          if (lobby.status !== 'waiting') return;
+          emitMatchmakingUpdate(io, lobby);
+        }, 1000);
+
+        lobby.startTimer = setTimeout(() => {
+          finalizeGpsLobby(io, lobby);
+        }, GPS_MATCHMAKING_SEC * 1000);
+
+        openGpsLobbyByKey.set(key, lobby);
+        gpsLobbyById.set(lobbyId, lobby);
+      }
+
+      if (!lobby.players.some((p) => p.id === pid)) {
+        lobby.players.push({
+          id: pid,
+          username: cleanName,
+          role: safeRole,
+          avatarColor:
+            GPS_AVATAR_COLORS[lobby.players.length % GPS_AVATAR_COLORS.length],
+          upgrades: Array.isArray(socket.data.ownedUpgrades)
+            ? socket.data.ownedUpgrades
+            : [],
+        });
+      }
+
+      socket.join(`room:${lobby.roomId}`);
+      socket.data.roomId = lobby.roomId;
+      socket.data.playerId = pid;
+      socket.data.gpsLobbyId = lobby.id;
+
+      emitMatchmakingUpdate(io, lobby);
+    });
+
+    socket.on('matchmaking:leave', (payload = {}) => {
+      if (!allowEvent('matchmaking:leave', 10, 10000)) return;
+      const { lobbyId, playerId } = payload || {};
       const targetLobbyId = lobbyId || socket.data.gpsLobbyId;
-      const pid = playerId || socket.data.playerId;
+      const pid = resolveActorId(socket, playerId);
       if (!targetLobbyId || !pid) return;
       removePlayerFromGpsLobby(io, targetLobbyId, pid);
       socket.leave(`room:${targetLobbyId}`);
@@ -685,6 +970,7 @@ export function attachMatchSockets(io) {
     });
 
     socket.on('disconnect', () => {
+      socketLimiter.clearSocket(socket.id);
       if (socket.data.gpsLobbyId && socket.data.playerId) {
         removePlayerFromGpsLobby(io, socket.data.gpsLobbyId, socket.data.playerId);
       }
