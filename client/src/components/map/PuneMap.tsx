@@ -25,6 +25,21 @@ interface PuneMapProps {
   onRecenter: () => void;
 }
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function escapeHtml(raw: string): string {
+  return String(raw)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeHexColor(color: string, fallback = '#1cb0f6'): string {
+  return HEX_COLOR_RE.test(color) ? color : fallback;
+}
+
 function buildPeekoDivIcon(
   isHuman: boolean,
   role: ActiveRole,
@@ -34,6 +49,8 @@ function buildPeekoDivIcon(
 ) {
   const opacity = cloaked ? '0.45' : '1';
   const badgeColor = role === 'seeker' ? '#ff4b4b' : '#58cc02';
+  const safeColor = safeHexColor(color);
+  const safeLabel = escapeHtml(label);
   const ring = isHuman
     ? `<circle cx="24" cy="24" r="21" fill="none" stroke="${badgeColor}" stroke-width="3" />`
     : '';
@@ -45,13 +62,13 @@ function buildPeekoDivIcon(
     <div style="display:flex;flex-direction:column;align-items:center;opacity:${opacity};transform:translate(-50%,-50%);">
       <svg width="46" height="46" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg">
         ${ring}
-        <circle cx="24" cy="24" r="18" fill="${isHuman ? '#ffffff' : color}" stroke="#ffffff" stroke-width="2.5"/>
+        <circle cx="24" cy="24" r="18" fill="${isHuman ? '#ffffff' : safeColor}" stroke="#ffffff" stroke-width="2.5"/>
         <path d="M24 10C16 10 11 15 11 22V33C11 35 13 36 14.8 34.8C16.2 33.8 18 33.8 19.4 34.8C20.8 35.8 22.8 35.8 24.2 34.8C25.6 33.8 27.4 33.8 28.8 34.8C30.4 35.8 32.6 35.8 34.2 34.8C36 33.8 37 34.8 37 33V22C37 15 32 10 24 10Z" fill="#ffffff"/>
         <path d="M24 11C22.5 7.5 25 4 29 4C29.4 7.2 26.8 10.5 24 11Z" fill="${role === 'seeker' ? '#ff4b4b' : '#58cc02'}"/>
         ${eyes}
       </svg>
       <span style="margin-top:-4px;background:${isHuman ? badgeColor : '#4b4b4b'};color:#fff;font-family:Nunito,sans-serif;font-weight:900;font-size:10px;padding:1px 6px;border-radius:999px;white-space:nowrap;box-shadow:0 2px 4px rgba(0,0,0,0.2);">
-        ${label}
+        ${safeLabel}
       </span>
     </div>
   `;
