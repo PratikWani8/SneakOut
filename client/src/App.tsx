@@ -1,9 +1,11 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { AnimatePresence } from 'framer-motion';
 import { GameProvider, useGame } from './context/GameContext';
 import { BottomNav } from './components/ui/BottomNav';
 import { ToastContainer } from './components/ui/ToastContainer';
 import { Peeko } from './components/Peeko';
+import { PeekoIntroSplash } from './components/ui/PeekoIntroSplash';
 import { AuthFlowScreen } from './screens/AuthFlowScreen';
 import { ProfileSetupScreen } from './screens/ProfileSetupScreen';
 import { OnboardingScreen } from './screens/OnboardingScreen';
@@ -105,11 +107,24 @@ const AppShell: React.FC = () => {
   );
 };
 
+// Module-level guard: plays once per cold app launch, never on route changes or re-renders
+let hasPlayedIntroSplash = false;
+
 export const App: React.FC = () => {
+  const [showIntro, setShowIntro] = useState(!hasPlayedIntroSplash);
+
+  const handleIntroFinish = useCallback(() => {
+    hasPlayedIntroSplash = true;
+    setShowIntro(false);
+  }, []);
+
   return (
     <BrowserRouter>
       <GameProvider>
         <AppShell />
+        <AnimatePresence>
+          {showIntro && <PeekoIntroSplash onFinish={handleIntroFinish} />}
+        </AnimatePresence>
       </GameProvider>
     </BrowserRouter>
   );
