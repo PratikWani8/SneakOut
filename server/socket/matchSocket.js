@@ -34,8 +34,8 @@ export function serverDistanceMeters(a, b) {
 // Active authoritative match states in memory (short-lived, purged on end/TTL)
 export const activeLiveMatches = new Map();
 
-// Active 30-second Real GPS matchmaking lobbies
-const GPS_MATCHMAKING_SEC = 30;
+// Active 20-second matchmaking lobbies (Real GPS & Simulation)
+const GPS_MATCHMAKING_SEC = 20;
 const GPS_AVATAR_COLORS = [
   '#58cc02',
   '#1cb0f6',
@@ -839,13 +839,14 @@ export function attachMatchSockets(io) {
       io.to(`room:${roomId}`).emit('match:end', { matchId, winner });
     });
 
-    // ================= REAL GPS 30s MATCHMAKING =================
+    // ================= 20s MATCHMAKING (REAL GPS & SIMULATION) =================
     socket.on('matchmaking:join', async (payload = {}) => {
       if (!allowEvent('matchmaking:join', 6, 15000)) return;
       const {
         playerId,
         username,
         role,
+        mode,
         arenaSize,
         pace,
         presetId,
@@ -876,6 +877,7 @@ export function attachMatchSockets(io) {
       const safeRole = ['hider', 'seeker', 'random'].includes(role)
         ? role
         : 'random';
+      const safeMode = ['gps', 'simulation'].includes(mode) ? mode : 'gps';
       const safeArena = [300, 500, 800].includes(arenaSize) ? arenaSize : 300;
       const safePace = ['demo', 'standard'].includes(pace) ? pace : 'demo';
       const safePresetId =
@@ -890,7 +892,7 @@ export function attachMatchSockets(io) {
         socket.data.gpsLobbyId = null;
       }
 
-      const key = String(safeArena);
+      const key = `${safeMode}:${safeArena}`;
       let lobby = openGpsLobbyByKey.get(key);
       const now = Date.now();
 
@@ -900,8 +902,10 @@ export function attachMatchSockets(io) {
         lobby.players.length >= 6 ||
         lobby.countdownEndAt <= now
       ) {
-        const lobbyId = `gps_mm_${now}_${crypto.randomBytes(4).toString('hex')}`;
-        const roomCode = `GP${crypto.randomInt(1000, 9999)}`;
+        const prefix = safeMode === 'simulation' ? 'sim' : 'gps';
+        const codePrefix = safeMode === 'simulation' ? 'SM' : 'GP';
+        const lobbyId = `${prefix}_mm_${now}_${crypto.randomBytes(4).toString('hex')}`;
+        const roomCode = `${codePrefix}${crypto.randomInt(1000, 9999)}`;
         lobby = {
           id: lobbyId,
           key,
@@ -913,7 +917,7 @@ export function attachMatchSockets(io) {
           settings: {
             arenaSize: safeArena,
             pace: safePace,
-            mode: 'gps',
+            mode: safeMode,
             presetId: safePresetId,
             teamSize: safeTeamSize,
             includeBots: safeIncludeBots,

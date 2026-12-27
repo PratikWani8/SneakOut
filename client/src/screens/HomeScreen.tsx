@@ -213,44 +213,18 @@ export const HomeScreen: React.FC = () => {
       if ('geolocation' in navigator && !liveLocationLabel) {
         fetchRealLocation(false);
       }
-      setActiveMatchConfig((prev) => ({
-        ...prev,
-        gpsSafetyConfirmed: gpsSafetyChecked,
-        roomId: undefined,
-        roomCode: undefined,
-        roomMatchId: undefined,
-        roomMembers: undefined,
-      }));
-      setConfigOpen(false);
-      setGpsMatchmakingOpen(true);
-      return;
     }
-    const wasRandom = activeMatchConfig.role === 'random';
-    const resolvedSimRole: ActiveRole =
-      activeMatchConfig.role === 'seeker'
-        ? 'seeker'
-        : activeMatchConfig.role === 'hider'
-          ? 'hider'
-          : Math.random() < 0.5
-            ? 'hider'
-            : 'seeker';
 
     setActiveMatchConfig((prev) => ({
       ...prev,
-      role: resolvedSimRole,
-      gpsSafetyConfirmed: undefined,
+      gpsSafetyConfirmed: prev.mode === 'gps' ? gpsSafetyChecked : undefined,
       roomId: undefined,
       roomCode: undefined,
       roomMatchId: undefined,
       roomMembers: undefined,
     }));
     setConfigOpen(false);
-    if (wasRandom) {
-      setRevealedRole(resolvedSimRole);
-      setRoleRevealOpen(true);
-    } else {
-      navigate('/match');
-    }
+    setGpsMatchmakingOpen(true);
   };
 
   const handleGpsMatchReady = useCallback(
@@ -281,7 +255,9 @@ export const HomeScreen: React.FC = () => {
         showToast(
           payload.members.length > 1
             ? `Match found with ${payload.members.length} players!`
-            : 'Starting Real GPS match!',
+            : activeMatchConfig.mode === 'gps'
+              ? 'Starting Real GPS match!'
+              : 'Starting Simulation match!',
           'green'
         );
         if (wasRandom) {
@@ -303,6 +279,7 @@ export const HomeScreen: React.FC = () => {
       state.auth?.id,
       state.guestId,
       activeMatchConfig.role,
+      activeMatchConfig.mode,
       setActiveMatchConfig,
       showToast,
       navigate,
@@ -1051,7 +1028,7 @@ export const HomeScreen: React.FC = () => {
           </div>
         )}
       </AnimatePresence>
-      {/* Real GPS 30s Matchmaking Overlay */}
+      {/* 20s Matchmaking Overlay (Real GPS & Simulation modes) */}
       <GpsMatchmakingOverlay
         open={gpsMatchmakingOpen}
         playerId={state.auth?.id || state.guestId}
