@@ -7,7 +7,7 @@ import { GhostIcon } from '../icons/GameIcons';
 import { socketService } from '../../services/socket';
 import { ActiveRole, MatchConfig, PlayerRole } from '../../types/game';
 
-const MATCHMAKING_SECONDS = 30;
+const MATCHMAKING_SECONDS = 20;
 
 export interface MatchmakingPlayer {
   id: string;
@@ -78,6 +78,7 @@ export const GpsMatchmakingOverlay: React.FC<GpsMatchmakingOverlayProps> = ({
         playerId,
         username,
         role: config.role,
+        mode: config.mode,
         arenaSize: config.arenaSize,
         pace: config.pace,
         presetId: config.preset.id,
@@ -175,6 +176,7 @@ export const GpsMatchmakingOverlay: React.FC<GpsMatchmakingOverlayProps> = ({
     playerId,
     username,
     config.role,
+    config.mode,
     config.arenaSize,
     config.pace,
     config.preset.id,
@@ -198,7 +200,7 @@ export const GpsMatchmakingOverlay: React.FC<GpsMatchmakingOverlayProps> = ({
           className="fixed inset-0 z-[800] bg-[#142536]/80 backdrop-blur-sm flex items-center justify-center p-5"
           role="dialog"
           aria-modal="true"
-          aria-label="Real GPS Matchmaking"
+          aria-label={config.mode === 'gps' ? 'Real GPS Matchmaking' : 'Simulation Matchmaking'}
         >
           <motion.div
             initial={reducedMotion ? false : { scale: 0.9, y: 20, opacity: 0 }}
@@ -293,7 +295,9 @@ export const GpsMatchmakingOverlay: React.FC<GpsMatchmakingOverlayProps> = ({
                   <Users size={13} className="text-[#58cc02]" />
                   Players Joined ({players.length}/6)
                 </span>
-                <span className="text-[#58a700]">Real GPS</span>
+                <span className="text-[#58a700]">
+                  {config.mode === 'gps' ? 'Real GPS' : 'Simulation'}
+                </span>
               </div>
 
               <div className="max-h-36 overflow-y-auto space-y-1.5 no-scrollbar">
